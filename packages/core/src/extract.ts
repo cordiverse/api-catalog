@@ -287,12 +287,12 @@ class Extractor {
     decls: Declaration[],
     required: boolean,
     isEvent = false,
-    internalClassMember = false,
+    privateRequired = false,
   ): JsDocMeta | undefined {
     const { ts } = this
     const meta: JsDocMeta = {}
     if (required) meta.required = true
-    if (internalClassMember) meta.internalClassMember = true
+    if (privateRequired) meta.privateRequired = true
 
     if (required) {
       meta.documented = decls.length > 0 && this.declHasValidDoc(decls[0])
@@ -460,6 +460,9 @@ class Extractor {
     if (symbol.flags & (this.ts.SymbolFlags.ValueModule | this.ts.SymbolFlags.NamespaceModule)) {
       for (const exported of this.checker.getExportsOfModule(symbol)) {
         const target = this.resolveAlias(exported)
+        // Static class members also appear in `getExportsOfModule` for class+namespace merges;
+        // `visitMembers` already handles them (including excluding `private` members).
+        if (target.declarations?.every(decl => this.ts.isClassElement(decl))) continue
         if (this.isLocal(target)) this.visitSymbol(target, module, `${path}.${exported.name}`, exported.name, pkg, memberInherited)
       }
     }
@@ -693,12 +696,12 @@ class Extractor {
       && !isOverride
       && !isProtocol
 
-    const internalClassMember = isClassMember
+    const privateRequired = isClassMember
       && inherited !== 'internal'
-      && tag === 'internal'
+      && name.startsWith('_')
       && (kind === 'method' || kind === 'property')
 
-    const jsdoc = this.extractJsDocMeta(publicDecls, docRequired, isEvent, internalClassMember)
+    const jsdoc = this.extractJsDocMeta(publicDecls, docRequired, isEvent, privateRequired)
     this.add({ module, path, name, kind, stability, tag, signature, ...(jsdoc ? { jsdoc } : {}) }, primary, pkg, publicDecls)
   }
 

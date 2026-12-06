@@ -252,4 +252,25 @@ describe('extract', () => {
       defaultOnly: true,
     })
   })
+
+  it('excludes private static members on a class merged with a namespace', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export namespace Client {
+            export interface Config { timeout?: number }
+          }
+          /** Client. */
+          export class Client {
+            private static _secret: string
+            /** Public static. */
+            static version = 1
+          }
+        `,
+      },
+    }))
+    expect(result['foo:Client._secret']).toBeUndefined()
+    expect(result['foo:Client.version']).toMatchObject({ kind: 'property', signature: 'version: number' })
+    expect(result['foo:Client.Config']).toMatchObject({ kind: 'interface' })
+  })
 })

@@ -125,12 +125,11 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 Checks run on non-inherited entries:
 
-- `missing-internal`: an exported class or function, or a non-private method or property, whose name starts with an underscore must either be made private/unexported, be tagged with `@internal` or `@deprecated` (directly or via a container), or be tagged directly with `@experimental`.
-- `no-internal-member`: methods and properties of non-internal classes must use `private` instead of `@internal`.
+- `exposed-underscore`: an exported class or function, or a non-private method or property, whose name starts with an underscore must be made private/unexported, tagged with `@deprecated`, tagged directly with `@experimental`, or (for standalone declarations, interface members and `@internal` class members) tagged with `@internal`. On non-internal classes, underscore-prefixed members must use `private` rather than `@internal`.
 - `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, and members on `Context` and `Events`) must carry JSDoc prose, `@see` or `@deprecated` (on the first public overload for overloaded declarations). Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, and constructors.
 - `invalid-tag-position`: modifier tags (`@experimental`, `@internal`) must not carry trailing text; place summary prose before the tag.
-- `jsdoc-param-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
-- `event-mode`: every non-internal event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
+- `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
+- `invalid-event-mode`: every non-internal event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be exported (at least via `export type`) from that package.
 - `cross-package-private`: workspace packages must not access `private` members of classes declared in another workspace package via bracket notation (`obj['prop']`).
 

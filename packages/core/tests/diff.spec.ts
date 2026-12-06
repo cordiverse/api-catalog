@@ -124,16 +124,16 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:B#_internal', 'no-internal-member'],
-      ['foo:B#_param', 'missing-internal'],
-      ['foo:I#_method', 'missing-internal'],
-      ['foo:I#_property', 'missing-internal'],
-      ['foo:_A', 'missing-internal'],
-      ['foo:_f', 'missing-internal'],
+      ['foo:B#_internal', 'exposed-underscore'],
+      ['foo:B#_param', 'exposed-underscore'],
+      ['foo:I#_method', 'exposed-underscore'],
+      ['foo:I#_property', 'exposed-underscore'],
+      ['foo:_A', 'exposed-underscore'],
+      ['foo:_f', 'exposed-underscore'],
     ])
   })
 
-  it('disallows @internal on members of non-internal classes while allowing it on interfaces and internal classes', () => {
+  it('requires private over @internal only for underscore-prefixed members of non-internal classes', () => {
     const head = catalog({
       foo: {
         'index.ts': `
@@ -153,16 +153,20 @@ describe('check', () => {
           export class PublicClass {
             private _okPrivate = 1
             /** @internal */
-            badMethod(): void {}
+            okInternalMethod(): void {}
             /** @internal */
-            static badStatic = 1
+            static okInternalStatic = 1
+            /** @internal */
+            _badMethod(): void {}
+            /** @internal */
+            static _badStatic = 1
           }
         `,
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:PublicClass#badMethod', 'no-internal-member'],
-      ['foo:PublicClass.badStatic', 'no-internal-member'],
+      ['foo:PublicClass#_badMethod', 'exposed-underscore'],
+      ['foo:PublicClass._badStatic', 'exposed-underscore'],
     ])
   })
 
@@ -191,7 +195,7 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule])).toEqual([
-      ['foo:ExperimentalClass#_notInternal', 'missing-internal'],
+      ['foo:ExperimentalClass#_notInternal', 'exposed-underscore'],
     ])
   })
 
@@ -203,8 +207,11 @@ describe('check', () => {
           export class A {
             /** Existing. */
             _existing() {}
+            private _exposed() {}
+          }
+          export interface B {
             /** @internal */
-            _untagged() {}
+            _untagged(): void
           }
         `,
       },
@@ -216,17 +223,21 @@ describe('check', () => {
           export class A {
             /** Existing. */
             _existing() {}
-            /** Untagged. */
-            _untagged() {}
+            /** Exposed. */
+            _exposed() {}
             /** Added. */
             _added() {}
+          }
+          export interface B {
+            _untagged(): void
           }
         `,
       },
     })
     expect(check(head, base).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:A#_added', 'missing-internal'],
-      ['foo:A#_untagged', 'missing-internal'],
+      ['foo:A#_added', 'exposed-underscore'],
+      ['foo:A#_exposed', 'exposed-underscore'],
+      ['foo:B#_untagged', 'exposed-underscore'],
     ])
   })
 
@@ -335,13 +346,13 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:Events#"bad/missing"', 'event-mode'],
-      ['foo:Events#"bad/next"', 'event-mode'],
-      ['foo:Events#"bad/value"', 'event-mode'],
-      ['foo:Events#"bad/waterfall"', 'event-mode'],
+      ['foo:Events#"bad/missing"', 'invalid-event-mode'],
+      ['foo:Events#"bad/next"', 'invalid-event-mode'],
+      ['foo:Events#"bad/value"', 'invalid-event-mode'],
+      ['foo:Events#"bad/waterfall"', 'invalid-event-mode'],
       ['foo:Svc#badTag', 'invalid-tag-position'],
       ['foo:Svc#badTag', 'missing-jsdoc'],
-      ['foo:Svc#get', 'jsdoc-param-type'],
+      ['foo:Svc#get', 'redundant-jsdoc-type'],
       ['foo:Svc#missingFirst', 'missing-jsdoc'],
     ])
   })

@@ -2,12 +2,11 @@ import type { ApiEntry, ApiKind, Catalog, EventMode, PrivateAccess } from './typ
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
-  | 'missing-internal'
-  | 'no-internal-member'
+  | 'exposed-underscore'
   | 'missing-jsdoc'
   | 'invalid-tag-position'
-  | 'jsdoc-param-type'
-  | 'event-mode'
+  | 'redundant-jsdoc-type'
+  | 'invalid-event-mode'
   | 'forgotten-export'
   | 'cross-package-private'
 
@@ -41,15 +40,16 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     issues.push({ rule, id: entry.id, file: entry.file, line: entry.line, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
   }
 
-  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'internal' && entry.stability !== 'deprecated' && entry.tag !== 'experimental') {
-    add('missing-internal', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
+  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'deprecated' && entry.tag !== 'experimental') {
+    if (entry.jsdoc?.privateRequired) {
+      add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private or tag it with @experimental or @deprecated.`)
+    } else if (entry.stability !== 'internal') {
+      add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
+    }
   }
 
   const jsdoc = entry.jsdoc
   if (jsdoc) {
-    if (jsdoc.internalClassMember) {
-      add('no-internal-member', `${entry.kind} ${entry.id} is a class member tagged with @internal; use private instead.`)
-    }
     if (jsdoc.required && !jsdoc.documented) {
       add('missing-jsdoc', `${entry.kind} ${entry.id} is missing required JSDoc documentation.`)
     }
@@ -57,17 +57,17 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
       add('invalid-tag-position', `${entry.kind} ${entry.id} has text after modifier tag @${tag}; place summary prose before the tag.`, tag)
     }
     for (const tag of jsdoc.typedTags ?? []) {
-      add('jsdoc-param-type', `${entry.kind} ${entry.id} includes a JSDoc type annotation in ${tag}; omit types in JSDoc tags.`, tag)
+      add('redundant-jsdoc-type', `${entry.kind} ${entry.id} includes a JSDoc type annotation in ${tag}; omit types in JSDoc tags.`, tag)
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventMode) {
-        add('event-mode', `event ${entry.id} is missing an @mode tag (emit, parallel, serial, bail or waterfall).`)
+        add('invalid-event-mode', `event ${entry.id} is missing an @mode tag (emit, parallel, serial, bail or waterfall).`)
       } else if (!EVENT_MODES.has(jsdoc.eventMode)) {
-        add('event-mode', `event ${entry.id} has invalid @mode "${jsdoc.eventMode}"; expected emit, parallel, serial, bail or waterfall.`)
+        add('invalid-event-mode', `event ${entry.id} has invalid @mode "${jsdoc.eventMode}"; expected emit, parallel, serial, bail or waterfall.`)
       } else if (jsdoc.eventHasNext && jsdoc.eventMode !== 'waterfall') {
-        add('event-mode', `event ${entry.id} has a trailing "next" parameter but is tagged @mode ${jsdoc.eventMode}; expected @mode waterfall.`)
+        add('invalid-event-mode', `event ${entry.id} has a trailing "next" parameter but is tagged @mode ${jsdoc.eventMode}; expected @mode waterfall.`)
       } else if (!jsdoc.eventHasNext && jsdoc.eventMode === 'waterfall') {
-        add('event-mode', `event ${entry.id} is tagged @mode waterfall but has no trailing "next" parameter.`)
+        add('invalid-event-mode', `event ${entry.id} is tagged @mode waterfall but has no trailing "next" parameter.`)
       }
     }
   }
@@ -93,12 +93,11 @@ function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
 /**
  * Check a catalog against the API annotation and export rules:
  *
- * - `missing-internal`: underscore-prefixed classes, functions, methods and properties must be private/unexported, tagged with `@internal` or `@deprecated`, or tagged directly with `@experimental`.
- * - `no-internal-member`: class members on non-internal classes must use `private` instead of `@internal`.
+ * - `exposed-underscore`: underscore-prefixed classes, functions, methods and properties must be private/unexported, tagged with `@deprecated` or directly with `@experimental`, or (outside non-internal class members) tagged with `@internal`.
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
  * - `invalid-tag-position`: `@experimental` and `@internal` modifier tags must not carry trailing text.
- * - `jsdoc-param-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
- * - `event-mode`: `Events` members must carry a valid `@mode` matching their signature.
+ * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
+ * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported.
  * - `cross-package-private`: workspace packages must not access `private` members of another workspace package via bracket notation.
  *

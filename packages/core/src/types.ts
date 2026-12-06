@@ -47,8 +47,8 @@ export interface JsDocMeta {
   eventMode?: string
   /** Whether an event declaration has a trailing `next` parameter. */
   eventHasNext?: boolean
-  /** Whether the entry is a non-private class member tagged with `@internal` on a non-internal class. */
-  internalClassMember?: boolean
+  /** Whether the entry is an underscore-prefixed member on a non-internal class (requiring `private` rather than `@internal`). */
+  privateRequired?: boolean
 }
 
 /** A declaration that is reachable from an entry point of a package. */
