@@ -25,6 +25,7 @@ class Extractor {
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private visited = new Set<ts.Declaration>()
   private formatFlags: ts.TypeFormatFlags
+  private packagesByDepth: WorkspacePackage[] = []
 
   constructor(private ts: TypeScript, private root: string, private program: ts.Program) {
     this.checker = program.getTypeChecker()
@@ -32,7 +33,14 @@ class Extractor {
     this.formatFlags = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
   }
 
+  private findPackageForFile(fileName: string): WorkspacePackage | undefined {
+    for (const pkg of this.packagesByDepth) {
+      if (this.isInPackageFile(fileName, pkg)) return pkg
+    }
+  }
+
   run(packages: WorkspacePackage[]): ApiEntry[] {
+    this.packagesByDepth = [...packages].sort((a, b) => b.dir.length - a.dir.length)
     // Candidates are keyed by declaration, since aliases of the same declaration,
     // such as `export { Server }` and `export default Server`, may resolve to
     // distinct symbols, of which only one includes the module augmentations.
@@ -362,7 +370,17 @@ class Extractor {
   ) {
     const id = `${entry.module}:${entry.path}`
     if (this.entries.has(id)) return
-    this.entries.set(id, { id, ...entry, signature: this.relativize(entry.signature), ...this.location(primary) })
+    const ownerPkg = this.findPackageForFile(primary.getSourceFile().fileName)
+    const declaringPackage = ownerPkg && ownerPkg.name !== entry.module && !entry.module.startsWith(`${ownerPkg.name}/`)
+      ? ownerPkg.name
+      : undefined
+    this.entries.set(id, {
+      id,
+      ...entry,
+      ...(declaringPackage ? { package: declaringPackage } : {}),
+      signature: this.relativize(entry.signature),
+      ...this.location(primary),
+    })
     if (pkg && decls && !entry.inherited) {
       this.entryMeta.set(id, { decls, pkg })
     }

@@ -269,6 +269,77 @@ describe('render', () => {
     ].join('\n'))
   })
 
+  it('groups module augmentations under the declaring package wrapped in declare module', () => {
+    const base = catalog({
+      core: { 'index.ts': 'export interface Events {}\n' },
+      plugin: {
+        'index.ts': `
+          import 'core'
+          declare module 'core' {
+            interface Events {
+              'plugin/ping'(): void
+            }
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      core: { 'index.ts': 'export interface Events {}\n' },
+      plugin: {
+        'index.ts': `
+          import 'core'
+          declare module 'core' {
+            interface Events {
+              /**
+               * Ping event.
+               * @experimental
+               * @mode emit
+               */
+              'plugin/ping'(): void
+              /**
+               * Pong event.
+               * @experimental
+               * @mode emit
+               */
+              'plugin/pong'(): void
+            }
+          }
+        `,
+      },
+    })
+
+    expect(render(diff(base, head))).toBe([
+      '<!-- cordis-api-catalog -->',
+      '',
+      '## `plugin`',
+      '',
+      '### Added',
+      '',
+      '```ts',
+      "declare module 'core' {",
+      '  interface Events {',
+      '    // packages/plugin/src/index.ts:16',
+      '    /** @experimental */',
+      '    "plugin/pong"(): void',
+      '  }',
+      '}',
+      '```',
+      '',
+      '### Modified',
+      '',
+      '```ts',
+      "declare module 'core' {",
+      '  interface Events {',
+      '    // packages/plugin/src/index.ts:10',
+      '    /** @experimental */',
+      '    "plugin/ping"(): void',
+      '  }',
+      '}',
+      '```',
+      '',
+    ].join('\n'))
+  })
+
   it('renders API check issues as a linked table', () => {
     const head = catalog({
       foo: {

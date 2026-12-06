@@ -261,7 +261,7 @@ function renderScope(node: ScopeNode, topLevel = false): string[][] {
   return blocks
 }
 
-function renderItemsBlock(items: RenderItem[]) {
+function renderTreeBlocks(items: RenderItem[], topLevel: boolean) {
   const tree = buildModuleTree(items)
   const blocks: string[][] = []
   let defaultChild: ScopeNode | undefined
@@ -270,9 +270,30 @@ function renderItemsBlock(items: RenderItem[]) {
       defaultChild = child
       continue
     }
-    blocks.push(...renderScope(child, true))
+    blocks.push(...renderScope(child, topLevel))
   }
-  if (defaultChild) blocks.push(...renderScope(defaultChild, true))
+  if (defaultChild) blocks.push(...renderScope(defaultChild, topLevel))
+  return blocks
+}
+
+function renderItemsBlock(items: RenderItem[]) {
+  const own: RenderItem[] = []
+  const augmented = new Map<string, RenderItem[]>()
+  for (const item of items) {
+    if (item.entry.package) {
+      let list = augmented.get(item.entry.module)
+      if (!list) augmented.set(item.entry.module, list = [])
+      list.push(item)
+    } else {
+      own.push(item)
+    }
+  }
+  const blocks: string[][] = []
+  if (own.length) blocks.push(...renderTreeBlocks(own, true))
+  for (const targetModule of [...augmented.keys()].sort()) {
+    const body = joinBlocks(renderTreeBlocks(augmented.get(targetModule)!, false))
+    blocks.push([`declare module '${targetModule}' {`, ...indent(body), '}'])
+  }
   return block('ts', joinBlocks(blocks).join('\n'))
 }
 
@@ -293,9 +314,9 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
       if (!group) byModule.set(mod, group = { added: [], modified: [], removed: [] })
       return group
     }
-    for (const entry of diff.added) ensure(entry.module).added.push({ entry })
-    for (const item of diff.modified) ensure(item.head.module).modified.push(toModifiedItem(item))
-    for (const entry of diff.removed) ensure(entry.module).removed.push({ entry })
+    for (const entry of diff.added) ensure(entry.package ?? entry.module).added.push({ entry })
+    for (const item of diff.modified) ensure(item.head.package ?? item.head.module).modified.push(toModifiedItem(item))
+    for (const entry of diff.removed) ensure(entry.package ?? entry.module).removed.push({ entry })
 
     for (const mod of [...byModule.keys()].sort()) {
       const group = byModule.get(mod)!
