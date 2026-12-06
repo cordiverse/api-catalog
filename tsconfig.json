@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base",
+  "compilerOptions": {
+    "paths": {
+      "@cordisjs/api-catalog": ["./packages/cli/src/index.ts"],
+      "@cordisjs/api-catalog-core": ["./packages/core/src/index.ts"],
+    },
+  },
+  "files": [],
+}
