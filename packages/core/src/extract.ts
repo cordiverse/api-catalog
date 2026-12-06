@@ -220,26 +220,6 @@ class Extractor {
     })
   }
 
-  private isUntypedFallbackOverload(decls: Declaration[], index: number): boolean {
-    if (index === 0) return false
-    const current = decls[index]
-    if (!this.ts.isFunctionLike(current)) return false
-    const currentHasTypeParams = !!(current.typeParameters && current.typeParameters.length > 0)
-    for (let i = 0; i < index; i++) {
-      const prev = decls[i]
-      if (!this.ts.isFunctionLike(prev)) continue
-      if (prev.typeParameters && prev.typeParameters.length > 0 && !currentHasTypeParams) return true
-      if (prev.parameters.length === current.parameters.length) {
-        const widensToAny = current.parameters.some((param, pIndex) => {
-          const prevParam = prev.parameters[pIndex]
-          return param.type?.kind === this.ts.SyntaxKind.AnyKeyword && prevParam.type?.kind !== this.ts.SyntaxKind.AnyKeyword
-        })
-        if (widensToAny) return true
-      }
-    }
-    return false
-  }
-
   private declHasValidDoc(decl: ts.Node): boolean {
     const blocks = this.getJsDocBlocks(decl)
     for (const doc of blocks) {
@@ -262,9 +242,8 @@ class Extractor {
     if (required) meta.required = true
     if (internalClassMember) meta.internalClassMember = true
 
-    const requiredDecls = decls.filter((_, index) => !this.isUntypedFallbackOverload(decls, index))
     if (required) {
-      meta.documented = requiredDecls.length > 0 && requiredDecls.every(decl => this.declHasValidDoc(decl))
+      meta.documented = decls.length > 0 && this.declHasValidDoc(decls[0])
     }
 
     const invalidModifierTags = new Set<string>()

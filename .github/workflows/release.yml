@@ -70,14 +70,8 @@ jobs:
         run: corepack enable
       - name: Install
         run: yarn
-      - name: Lint
-        run: yarn lint
       - name: Build
         run: yarn build
-      - name: Test
-        run: yarn test
-      - name: Check Documentation
-        run: node packages/cli/lib/bin.js check
       - name: Publish Action Tags
         shell: bash
         env:

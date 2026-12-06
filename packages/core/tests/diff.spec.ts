@@ -290,6 +290,16 @@ describe('check', () => {
             get(name: string): any
             get(name: string) { return 0 }
 
+            /** First overload. */
+            narrow(x: number): number
+            narrow(x: string): string
+            narrow(x: number | string) { return x }
+
+            missingFirst(x: number): number
+            /** Second overload only. */
+            missingFirst(x: string): string
+            missingFirst(x: number | string) { return x }
+
             /** @experimental Misplaced summary. */
             badTag(): void {}
           }
@@ -328,6 +338,7 @@ describe('check', () => {
       ['foo:Svc#badTag', 'invalid-tag-position'],
       ['foo:Svc#badTag', 'missing-jsdoc'],
       ['foo:Svc#get', 'jsdoc-param-type'],
+      ['foo:Svc#missingFirst', 'missing-jsdoc'],
     ])
   })
 

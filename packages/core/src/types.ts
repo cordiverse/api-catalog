@@ -35,7 +35,7 @@ export type ApiKind =
 export interface JsDocMeta {
   /** Whether the entry is in the mandatory JSDoc scope. */
   required?: boolean
-  /** Whether every required public declaration/overload carries documentation. */
+  /** Whether the primary public declaration (or first overload) carries documentation. */
   documented?: boolean
   /** Modifier tags (`@experimental`, `@internal`) that erroneously carry trailing text. */
   invalidModifierTags?: string[]
