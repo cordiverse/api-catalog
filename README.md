@@ -90,7 +90,7 @@ Release tags (`vX.Y.Z` and floating `vX`) include the pre-bundled action entry p
 
 ## Catalog
 
-The catalog contains every declaration that is reachable from an entry point of a non-private workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types.
+The catalog contains every declaration that is reachable from an entry point of a workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types.
 
 The `api-catalog` field in the root `package.json` may override the workspace package globs:
 

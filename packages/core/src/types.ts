@@ -59,6 +59,8 @@ export interface ApiEntry {
   module: string
   /** The workspace package that declares this entry when it augments another package's module. */
   package?: string
+  /** Whether the declaring workspace package is marked `"private": true`. */
+  private?: boolean
   /** The path of the entry within the module, such as `Context#use`. */
   path: string
   /** The name of the entry, which is the last segment of the path, such as `use`. */

@@ -308,19 +308,21 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   if (!diff.added.length && !diff.removed.length && !diff.modified.length) {
     lines.push('No API changes.', '')
   } else {
-    const byModule = new Map<string, { added: RenderItem[]; modified: RenderItem[]; removed: RenderItem[] }>()
-    const ensure = (mod: string) => {
+    const byModule = new Map<string, { private?: boolean; added: RenderItem[]; modified: RenderItem[]; removed: RenderItem[] }>()
+    const ensure = (entry: ApiEntry) => {
+      const mod = entry.package ?? entry.module
       let group = byModule.get(mod)
       if (!group) byModule.set(mod, group = { added: [], modified: [], removed: [] })
+      if (entry.private) group.private = true
       return group
     }
-    for (const entry of diff.added) ensure(entry.package ?? entry.module).added.push({ entry })
-    for (const item of diff.modified) ensure(item.head.package ?? item.head.module).modified.push(toModifiedItem(item))
-    for (const entry of diff.removed) ensure(entry.package ?? entry.module).removed.push({ entry })
+    for (const entry of diff.added) ensure(entry).added.push({ entry })
+    for (const item of diff.modified) ensure(item.head).modified.push(toModifiedItem(item))
+    for (const entry of diff.removed) ensure(entry).removed.push({ entry })
 
     for (const mod of [...byModule.keys()].sort()) {
       const group = byModule.get(mod)!
-      lines.push(`## ${code(mod)}`, '')
+      lines.push(`## ${code(mod)}${group.private ? ' (private)' : ''}`, '')
       if (group.added.length) lines.push('### Added', '', renderItemsBlock(group.added), '')
       if (group.modified.length) lines.push('### Modified', '', renderItemsBlock(group.modified), '')
       if (group.removed.length) lines.push('### Removed', '', renderItemsBlock(group.removed), '')

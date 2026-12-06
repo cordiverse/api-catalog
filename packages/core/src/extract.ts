@@ -44,8 +44,8 @@ class Extractor {
     // Candidates are keyed by declaration, since aliases of the same declaration,
     // such as `export { Server }` and `export default Server`, may resolve to
     // distinct symbols, of which only one includes the module augmentations.
-    type Candidate = { module: string; name: string; pkg: WorkspacePackage }
-    type DefaultAlias = { module: string; targetName: string; decl: ts.Declaration; symbol: ts.Symbol }
+    type Candidate = { module: string; name: string; pkg: WorkspacePackage; internal?: boolean }
+    type DefaultAlias = { module: string; targetName: string; decl: ts.Declaration; symbol: ts.Symbol; internal?: boolean }
     const candidates = new Map<ts.Declaration, { symbol: ts.Symbol; list: Candidate[] }>()
     const defaultAliases: DefaultAlias[] = []
     for (const pkg of packages) {
@@ -54,17 +54,19 @@ class Extractor {
       for (const entry of pkg.entries) {
         const sourceFile = this.program.getSourceFile(entry.file)
         const moduleSymbol = sourceFile && this.checker.getSymbolAtLocation(sourceFile)
-        if (!moduleSymbol) continue
+        if (!moduleSymbol || !sourceFile) continue
+        const internalExportNames = this.getInternalExportNames(sourceFile)
         for (const exported of this.checker.getExportsOfModule(moduleSymbol)) {
           const symbol = this.resolveAlias(exported)
           if (!this.isLocal(symbol)) continue
-          this.recordExportedSymbol(pkgExports, symbol)
+          const internal = internalExportNames.has(exported.name)
+          if (!internal) this.recordExportedSymbol(pkgExports, symbol)
           const key = symbol.declarations![0]
           let candidate = candidates.get(key)
           if (!candidate) candidates.set(key, candidate = { symbol, list: [] })
           // The symbol with more declarations includes the module augmentations.
           if (symbol.declarations!.length > candidate.symbol.declarations!.length) candidate.symbol = symbol
-          candidate.list.push({ module: entry.module, name: exported.name, pkg })
+          candidate.list.push({ module: entry.module, name: exported.name, pkg, ...(internal ? { internal: true } : {}) })
 
           if (exported.name === 'default' && exported !== symbol && symbol.name !== 'default') {
             defaultAliases.push({
@@ -72,6 +74,7 @@ class Extractor {
               targetName: symbol.name,
               decl: exported.declarations?.[0] ?? symbol.declarations![0],
               symbol,
+              ...(internal ? { internal: true } : {}),
             })
           }
         }
@@ -79,21 +82,21 @@ class Extractor {
     }
     for (const { symbol, list } of candidates.values()) {
       // A symbol exported by several entries is cataloged once, preferably under
-      // a named export of the package that declares it.
+      // a non-internal named export of the package that declares it.
       const file = symbol.declarations![0].getSourceFile().fileName
       const score = (item: Candidate) => {
         const owned = !relative(item.pkg.dir, file).startsWith('..')
-        return (owned ? 0 : 2) + (item.name === 'default' ? 1 : 0)
+        return (item.internal ? 4 : 0) + (owned ? 0 : 2) + (item.name === 'default' ? 1 : 0)
       }
       const best = list.reduce((a, b) => score(b) < score(a) ? b : a)
       const isDefaultOnly = best.name === 'default'
       const isExportAssignment = symbol.declarations?.some(d => this.ts.isExportAssignment(d))
       const entryName = isDefaultOnly && symbol.name !== 'default' && !isExportAssignment ? symbol.name : best.name
-      this.visitSymbol(symbol, best.module, entryName, entryName, best.pkg, undefined, isDefaultOnly)
+      this.visitSymbol(symbol, best.module, entryName, entryName, best.pkg, best.internal ? 'internal' : undefined, isDefaultOnly)
     }
 
-    for (const { module, targetName, decl, symbol } of defaultAliases) {
-      const tag = this.getStabilityTag((symbol.declarations ?? []) as Declaration[])
+    for (const { module, targetName, decl, symbol, internal } of defaultAliases) {
+      const tag = internal ? 'internal' : this.getStabilityTag((symbol.declarations ?? []) as Declaration[])
       const stability = tag ?? 'stable'
       this.add({
         module,
@@ -115,6 +118,67 @@ class Extractor {
     }
 
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  }
+
+  private getInternalExportNames(sourceFile: ts.SourceFile, visited = new Set<ts.SourceFile>()): Set<string> {
+    if (visited.has(sourceFile)) return new Set()
+    visited.add(sourceFile)
+    const { ts } = this
+    const internalNames = new Set<string>()
+    const publicNames = new Set<string>()
+    const addTargetNames = (stmt: ts.ExportDeclaration, target: Set<string>) => {
+      if (stmt.exportClause) {
+        if (ts.isNamedExports(stmt.exportClause)) {
+          for (const spec of stmt.exportClause.elements) target.add(spec.name.text)
+        } else if (ts.isNamespaceExport(stmt.exportClause)) {
+          target.add(stmt.exportClause.name.text)
+        }
+      } else if (stmt.moduleSpecifier) {
+        const targetMod = this.checker.getSymbolAtLocation(stmt.moduleSpecifier)
+        if (!targetMod) return
+        for (const exp of this.checker.getExportsOfModule(targetMod)) {
+          if (exp.name !== 'default') target.add(exp.name)
+        }
+      }
+    }
+    for (const stmt of sourceFile.statements) {
+      if (ts.isExportDeclaration(stmt)) {
+        const isInternal = ts.getJSDocTags(stmt).some(tag => tag.tagName.text === 'internal')
+        if (isInternal) {
+          addTargetNames(stmt, internalNames)
+        } else if (!stmt.exportClause && stmt.moduleSpecifier) {
+          // Propagate statement-level `@internal` from transitive `export *` files.
+          const targetMod = this.checker.getSymbolAtLocation(stmt.moduleSpecifier)
+          const targetFile = targetMod?.valueDeclaration && ts.isSourceFile(targetMod.valueDeclaration)
+            ? targetMod.valueDeclaration
+            : undefined
+          const nestedInternal = targetFile ? this.getInternalExportNames(targetFile, visited) : new Set<string>()
+          if (targetMod) {
+            for (const exp of this.checker.getExportsOfModule(targetMod)) {
+              if (exp.name === 'default') continue
+              if (nestedInternal.has(exp.name)) internalNames.add(exp.name)
+              else publicNames.add(exp.name)
+            }
+          }
+        } else {
+          addTargetNames(stmt, publicNames)
+        }
+      } else if (ts.isExportAssignment(stmt)) {
+        publicNames.add('default')
+      } else if (this.hasModifier(stmt, ts.ModifierFlags.Export)) {
+        if (this.hasModifier(stmt, ts.ModifierFlags.Default)) {
+          publicNames.add('default')
+        } else if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            if (ts.isIdentifier(decl.name)) publicNames.add(decl.name.text)
+          }
+        } else if ('name' in stmt && stmt.name && ts.isIdentifier(stmt.name as ts.Node)) {
+          publicNames.add((stmt.name as ts.Identifier).text)
+        }
+      }
+    }
+    for (const name of publicNames) internalNames.delete(name)
+    return internalNames
   }
 
   private recordExportedSymbol(set: Set<ts.Declaration>, symbol: ts.Symbol, seen = new Set<ts.Symbol>()) {
@@ -386,6 +450,7 @@ class Extractor {
       id,
       ...entry,
       ...(declaringPackage ? { package: declaringPackage } : {}),
+      ...(ownerPkg?.private ? { private: true } : {}),
       signature: this.relativize(entry.signature),
       ...this.location(primary),
     })
@@ -897,26 +962,16 @@ function getCompilerOptions(typescript: TypeScript, root: string, packages: Work
   } as ts.CompilerOptions
 }
 
-/** Extract the catalog of the public API of a workspace. */
+/** Extract the catalog of the API of a workspace, including private packages. */
 export function extract(options: ExtractOptions): Catalog {
   const root = resolve(options.root)
   const typescript = options.typescript ?? loadTypeScript(root)
-  const allPackages = getWorkspacePackages(typescript, root, { includePrivate: true })
-  const publicPackages = allPackages.filter(pkg => !pkg.private)
-  const publicRootNames = publicPackages.flatMap(pkg => pkg.entries.map(entry => entry.file))
-  const publicProgram = typescript.createProgram(publicRootNames, getCompilerOptions(typescript, root, publicPackages))
-  const entries = new Extractor(typescript, root, publicProgram).run(publicPackages)
-
-  const hasPrivate = allPackages.length > publicPackages.length
-  const fullProgram = hasPrivate
-    ? typescript.createProgram(
-      allPackages.flatMap(pkg => pkg.entries.map(entry => entry.file)),
-      getCompilerOptions(typescript, root, allPackages),
-      undefined,
-      publicProgram,
-    )
-    : publicProgram
-  const privateAccesses = new Extractor(typescript, root, fullProgram).findPrivateAccesses(allPackages)
+  const packages = getWorkspacePackages(typescript, root, { includePrivate: true })
+  const rootNames = packages.flatMap(pkg => pkg.entries.map(entry => entry.file))
+  const program = typescript.createProgram(rootNames, getCompilerOptions(typescript, root, packages))
+  const extractor = new Extractor(typescript, root, program)
+  const entries = extractor.run(packages)
+  const privateAccesses = extractor.findPrivateAccesses(packages)
   return {
     schemaVersion: SCHEMA_VERSION,
     typescript: typescript.version,

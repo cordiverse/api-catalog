@@ -273,4 +273,36 @@ describe('extract', () => {
     expect(result['foo:Client.version']).toMatchObject({ kind: 'property', signature: 'version: number' })
     expect(result['foo:Client.Config']).toMatchObject({ kind: 'interface' })
   })
+
+  it('recognizes statement-level @internal on named and wildcard re-exports', () => {
+    const result = entries(catalog({
+      foo: {
+        'a.ts': `
+          export function namedInternal(): void {}
+          export interface HiddenType { x: number }
+        `,
+        'b.ts': `
+          export function starInternal(): void {}
+          export const starConst = 1
+        `,
+        'index.ts': `
+          import type { HiddenType } from './a.ts'
+          /** @internal */
+          export { namedInternal, type HiddenType } from './a.ts'
+          /** @internal */
+          export * from './b.ts'
+          /** Public API referencing a type only re-exported as internal. */
+          export function pub(arg: HiddenType): void {}
+        `,
+      },
+    }))
+    expect(result['foo:namedInternal']).toMatchObject({ stability: 'internal' })
+    expect(result['foo:HiddenType']).toMatchObject({ stability: 'internal' })
+    expect(result['foo:starInternal']).toMatchObject({ stability: 'internal' })
+    expect(result['foo:starConst']).toMatchObject({ stability: 'internal' })
+    expect(result['foo:pub']).toMatchObject({
+      stability: 'stable',
+      forgottenExports: ['HiddenType'],
+    })
+  })
 })

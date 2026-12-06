@@ -355,4 +355,23 @@ describe('render', () => {
     expect(output).toContain('[packages/foo/src/index.ts:1](https://github.com/cordiverse/cordis/blob/abcdef/packages/foo/src/index.ts#L1)')
     expect(output).toContain('`missing-jsdoc`')
   })
+
+  it('scans private workspace packages and labels them (private) in Markdown', () => {
+    const base = catalog({ foo: { 'index.ts': '' } })
+    const head = catalog({
+      foo: {
+        'index.ts': '/** Public helper. */\nexport function pub(): void {}\n',
+      },
+      'priv': {
+        'index.ts': '/** Private pkg helper. */\nexport function helper(): void {}\n',
+      },
+    })
+    // Simulate private flag on priv entries as produced by extract() on `"private": true` packages.
+    for (const entry of head.entries) {
+      if (entry.module === 'priv') entry.private = true
+    }
+    const output = render(diff(base, head))
+    expect(output).toContain('## `foo`\n')
+    expect(output).toContain('## `priv` (private)\n')
+  })
 })
