@@ -35,9 +35,11 @@ interface ItemRenderOptions {
   containerStability?: Stability
   stripNamespaceLine?: boolean
   omitLocation?: boolean
+  topLevel?: boolean
 }
 
 const CONTAINER_HEADER_RE = /^(?:abstract\s+)?(?:class|interface)\s+/
+const TOP_DECL_RE = /^(?:(?:abstract\s+)?(?:class|interface)|const|let|var|function|type|enum|namespace)\s/
 
 function cell(text: string) {
   return text.replace(/\|/g, '\\|').replace(/\n/g, ' ')
@@ -70,7 +72,18 @@ function ensureContainerBraces(line: string) {
   return line
 }
 
-function formatSignature(signature: string, isStatic?: boolean, stripNamespaceLine = false, closeHeaders = true) {
+function prefixExport(line: string, shouldExport: boolean) {
+  if (!shouldExport || !TOP_DECL_RE.test(line)) return line
+  return `export ${line}`
+}
+
+function formatSignature(
+  signature: string,
+  isStatic?: boolean,
+  stripNamespaceLine = false,
+  closeHeaders = true,
+  shouldExport = false,
+) {
   let lines = signature.split('\n')
   if (stripNamespaceLine) {
     const filtered = lines.filter(line => line !== 'namespace')
@@ -82,7 +95,8 @@ function formatSignature(signature: string, isStatic?: boolean, stripNamespaceLi
         ? 'protected static ' + line.slice('protected '.length)
         : 'static ' + line
     }
-    return closeHeaders ? ensureContainerBraces(line) : line
+    const formatted = closeHeaders ? ensureContainerBraces(line) : line
+    return prefixExport(formatted, shouldExport)
   })
 }
 
@@ -102,16 +116,18 @@ function joinBlocks(blocks: string[][]) {
 
 function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   const { entry, base, changes, isStatic } = item
-  const { containerStability, stripNamespaceLine = false, omitLocation = false } = options
+  const { containerStability, stripNamespaceLine = false, omitLocation = false, topLevel = false } = options
   const lines: string[] = omitLocation ? [] : [`// ${entry.file}:${entry.line}`]
+  const exportHead = topLevel && !entry.defaultOnly
 
   if (!base || !changes) {
     const tag = stabilityTag(entry.stability)
     if (tag && entry.stability !== containerStability) lines.push(tag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine))
+    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
     return lines
   }
 
+  const exportBase = topLevel && !base.defaultOnly
   const sigChanged = changes.includes('signature')
   const stabChanged = changes.includes('stability')
   const oldTag = stabilityTag(base.stability)
@@ -119,17 +135,17 @@ function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
 
   if (sigChanged && !stabChanged) {
     if (newTag) lines.push(newTag)
-    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine)) lines.push(`// ${line}`)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine))
+    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine, true, exportBase)) lines.push(`// ${line}`)
+    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
   } else if (stabChanged && !sigChanged) {
     if (oldTag) lines.push(`// ${oldTag}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine))
+    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
   } else {
     if (oldTag) lines.push(`// ${oldTag}`)
-    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine)) lines.push(`// ${line}`)
+    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine, true, exportBase)) lines.push(`// ${line}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine))
+    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
   }
 
   return lines
@@ -187,7 +203,7 @@ function getMergeableHeaderIndex(self: RenderItem | undefined) {
   return matches.length === 1 ? matches[0] : -1
 }
 
-function renderScope(node: ScopeNode): string[][] {
+function renderScope(node: ScopeNode, topLevel = false): string[][] {
   const blocks: string[][] = []
   const hasNamespaceChildren = node.children.size > 0
   const mergeableIndex = node.members.length ? getMergeableHeaderIndex(node.self) : -1
@@ -196,14 +212,15 @@ function renderScope(node: ScopeNode): string[][] {
   const selfConsumed = mergeableIndex >= 0 || Boolean(selfIsBareNamespace)
 
   if (node.self && !selfConsumed) {
-    blocks.push(renderItemLines(node.self, { stripNamespaceLine: hasNamespaceChildren }))
+    blocks.push(renderItemLines(node.self, { stripNamespaceLine: hasNamespaceChildren, topLevel }))
   }
 
   if (node.members.length) {
     if (mergeableIndex >= 0 && node.self) {
       const wholeContainer = !node.self.base
-      const sigLines = formatSignature(node.self.entry.signature, false, true, false)
-      const prefixLines = renderItemLines(node.self, { stripNamespaceLine: true }).slice(0, -sigLines.length)
+      const exportHead = topLevel && !node.self.entry.defaultOnly
+      const sigLines = formatSignature(node.self.entry.signature, false, true, false, exportHead)
+      const prefixLines = renderItemLines(node.self, { stripNamespaceLine: true, topLevel }).slice(0, -sigLines.length)
       const body = node.members.flatMap(member => renderItemLines(member, {
         containerStability: wholeContainer ? node.self!.entry.stability : undefined,
         omitLocation: wholeContainer,
@@ -227,15 +244,17 @@ function renderScope(node: ScopeNode): string[][] {
   if (hasNamespaceChildren) {
     const childBlocks: string[][] = []
     for (const child of node.children.values()) {
-      childBlocks.push(...renderScope(child))
+      childBlocks.push(...renderScope(child, false))
     }
     const body = joinBlocks(childBlocks)
+    const exportNs = topLevel && Boolean(node.self && !node.self.entry.defaultOnly)
+    const nsHeader = `${exportNs ? 'export ' : ''}namespace ${node.name} {`
     if (selfIsBareNamespace && node.self) {
-      const headerLines = renderItemLines(node.self)
+      const headerLines = renderItemLines(node.self, { topLevel })
       headerLines.pop()
-      blocks.push([...headerLines, `namespace ${node.name} {`, ...indent(body), '}'])
+      blocks.push([...headerLines, nsHeader, ...indent(body), '}'])
     } else {
-      blocks.push([`namespace ${node.name} {`, ...indent(body), '}'])
+      blocks.push([nsHeader, ...indent(body), '}'])
     }
   }
 
@@ -245,9 +264,15 @@ function renderScope(node: ScopeNode): string[][] {
 function renderItemsBlock(items: RenderItem[]) {
   const tree = buildModuleTree(items)
   const blocks: string[][] = []
+  let defaultChild: ScopeNode | undefined
   for (const child of tree.children.values()) {
-    blocks.push(...renderScope(child))
+    if (child.name === 'default') {
+      defaultChild = child
+      continue
+    }
+    blocks.push(...renderScope(child, true))
   }
+  if (defaultChild) blocks.push(...renderScope(defaultChild, true))
   return block('ts', joinBlocks(blocks).join('\n'))
 }
 

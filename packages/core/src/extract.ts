@@ -37,7 +37,9 @@ class Extractor {
     // such as `export { Server }` and `export default Server`, may resolve to
     // distinct symbols, of which only one includes the module augmentations.
     type Candidate = { module: string; name: string; pkg: WorkspacePackage }
+    type DefaultAlias = { module: string; targetName: string; decl: ts.Declaration; symbol: ts.Symbol }
     const candidates = new Map<ts.Declaration, { symbol: ts.Symbol; list: Candidate[] }>()
+    const defaultAliases: DefaultAlias[] = []
     for (const pkg of packages) {
       const pkgExports = new Set<ts.Declaration>()
       this.exportedDecls.set(pkg, pkgExports)
@@ -55,6 +57,15 @@ class Extractor {
           // The symbol with more declarations includes the module augmentations.
           if (symbol.declarations!.length > candidate.symbol.declarations!.length) candidate.symbol = symbol
           candidate.list.push({ module: entry.module, name: exported.name, pkg })
+
+          if (exported.name === 'default' && exported !== symbol && symbol.name !== 'default') {
+            defaultAliases.push({
+              module: entry.module,
+              targetName: symbol.name,
+              decl: exported.declarations?.[0] ?? symbol.declarations![0],
+              symbol,
+            })
+          }
         }
       }
     }
@@ -67,7 +78,25 @@ class Extractor {
         return (owned ? 0 : 2) + (item.name === 'default' ? 1 : 0)
       }
       const best = list.reduce((a, b) => score(b) < score(a) ? b : a)
-      this.visitSymbol(symbol, best.module, best.name, best.name, best.pkg)
+      const isDefaultOnly = best.name === 'default'
+      const isExportAssignment = symbol.declarations?.some(d => this.ts.isExportAssignment(d))
+      const entryName = isDefaultOnly && symbol.name !== 'default' && !isExportAssignment ? symbol.name : best.name
+      this.visitSymbol(symbol, best.module, entryName, entryName, best.pkg, undefined, isDefaultOnly)
+    }
+
+    for (const { module, targetName, decl, symbol } of defaultAliases) {
+      const tag = this.getStabilityTag((symbol.declarations ?? []) as Declaration[])
+      const stability = tag ?? 'stable'
+      this.add({
+        module,
+        path: 'default',
+        name: 'default',
+        kind: 'variable',
+        stability,
+        tag,
+        signature: `export default ${targetName}`,
+        defaultOnly: true,
+      }, decl)
     }
 
     for (const [id, { decls, pkg }] of this.entryMeta) {
@@ -179,8 +208,22 @@ class Extractor {
       const flags = decl.parent.flags
       const keyword = flags & this.ts.NodeFlags.Const ? 'const' : flags & this.ts.NodeFlags.Let ? 'let' : 'var'
       const type = this.checker.getTypeAtLocation(decl.name)
-      return `${keyword} ${decl.name.getText()}: ${this.checker.typeToString(type, undefined, this.formatFlags)}`
+      return `${keyword} ${decl.name.getText()}: ${this.formatVariableType(type, sourceFile)}`
+    } else if (this.ts.isExportAssignment(decl)) {
+      const type = this.checker.getTypeAtLocation(decl.expression)
+      return `declare const _default: ${this.formatVariableType(type, sourceFile)}\nexport default _default`
     }
+  }
+
+  private formatVariableType(type: ts.Type, sourceFile: ts.SourceFile): string {
+    const node = this.checker.typeToTypeNode(
+      type,
+      undefined,
+      this.formatFlags | this.ts.TypeFormatFlags.MultilineObjectLiterals,
+    )
+    if (!node) return this.checker.typeToString(type, undefined, this.formatFlags)
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, node, sourceFile)
+      .replace(/^( +)/gm, spaces => ' '.repeat(Math.ceil(spaces.length / 2)))
   }
 
   /** Signatures of the public overloads, excluding the implementation. */
@@ -199,6 +242,7 @@ class Extractor {
     if (symbol.flags & SymbolFlags.Function) return 'function'
     if (symbol.flags & SymbolFlags.Enum) return 'enum'
     if (symbol.flags & SymbolFlags.Variable) return 'variable'
+    if (symbol.declarations?.some(decl => this.ts.isExportAssignment(decl))) return 'variable'
     if (symbol.flags & SymbolFlags.Interface) return 'interface'
     if (symbol.flags & SymbolFlags.TypeAlias) return 'type'
     return 'namespace'
@@ -324,7 +368,15 @@ class Extractor {
     }
   }
 
-  private visitSymbol(symbol: ts.Symbol, module: string, path: string, name: string, pkg: WorkspacePackage, inherited?: Stability) {
+  private visitSymbol(
+    symbol: ts.Symbol,
+    module: string,
+    path: string,
+    name: string,
+    pkg: WorkspacePackage,
+    inherited?: Stability,
+    defaultOnly = false,
+  ) {
     const key = symbol.declarations![0]
     if (this.visited.has(key)) return
     this.visited.add(key)
@@ -339,14 +391,20 @@ class Extractor {
     // A bare augmentation header adds nothing to the signature of its container.
     let headers = [...new Set(others.map(decl => this.getHeader(decl)!).filter(Boolean))].sort()
     if (headers.length > 1) headers = headers.filter(header => !/^interface [\w$]+$/.test(header))
+    const fnName = symbol.name === 'default'
+      ? (functions[0] as ts.FunctionDeclaration | undefined)?.name?.text ?? ''
+      : symbol.name
+    const fnPrefix = defaultOnly && path === 'default'
+      ? `export default function${fnName ? ' ' + fnName : ''}`
+      : `function ${fnName}`
     const signature = [
-      ...functions.length ? this.getSignatures(functions).map(text => `function ${symbol.name}${text}`) : [],
+      ...functions.length ? this.getSignatures(functions).map(text => `${fnPrefix}${text}`) : [],
       ...headers,
     ].join('\n')
     const primary = kind === 'class'
       ? decls.find(decl => this.ts.isClassDeclaration(decl))!
       : kind === 'variable'
-        ? decls.find(decl => this.ts.isVariableDeclaration(decl))!
+        ? decls.find(decl => this.ts.isVariableDeclaration(decl) || this.ts.isExportAssignment(decl))!
         : kind === 'enum'
           ? decls.find(decl => this.ts.isEnumDeclaration(decl))!
           : decls[0]
@@ -359,7 +417,17 @@ class Extractor {
         ? (overloads.length ? overloads : functions)
         : [primary]
     const jsdoc = this.extractJsDocMeta(docDecls, docRequired)
-    this.add({ module, path, name, kind, stability, tag, signature, ...(jsdoc ? { jsdoc } : {}) }, primary, pkg, decls)
+    this.add({
+      module,
+      path,
+      name,
+      kind,
+      stability,
+      tag,
+      signature,
+      ...(defaultOnly ? { defaultOnly: true } : {}),
+      ...(jsdoc ? { jsdoc } : {}),
+    }, primary, pkg, decls)
 
     const memberInherited = stability === 'stable' ? undefined : stability
     this.visitMembers(decls, module, path, name, pkg, memberInherited)
@@ -623,10 +691,11 @@ class Extractor {
       }
       const symDecls = resolved.declarations
       if (!symDecls?.length) return
-      if (!symDecls.some(decl => this.isInPackage(decl, pkg))) return
+      const ownDecls = symDecls.filter(decl => this.isInPackage(decl, pkg) && !this.isAmbientModuleMember(decl))
+      if (!ownDecls.length) return
       if (symDecls.some(decl => exported.has(decl))) return
       // Ignore anonymous literals and declarations local to a function body.
-      const isTopOrNs = symDecls.some((decl) => {
+      const isTopOrNs = ownDecls.some((decl) => {
         const parent = decl.parent
         return ts.isSourceFile(parent) || ts.isModuleBlock(parent)
       })
@@ -697,6 +766,8 @@ class Extractor {
       } else if (ts.isVariableDeclaration(decl)) {
         if (decl.type) visitTypeNode(decl.type)
         else visitType(this.checker.getTypeAtLocation(decl.name))
+      } else if (ts.isExportAssignment(decl)) {
+        visitType(this.checker.getTypeAtLocation(decl.expression))
       }
     }
 
@@ -754,6 +825,15 @@ class Extractor {
     }
 
     return result.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.target.localeCompare(b.target))
+  }
+
+  private isAmbientModuleMember(decl: ts.Declaration): boolean {
+    let node: ts.Node | undefined = decl.parent
+    while (node) {
+      if (this.ts.isModuleDeclaration(node) && this.ts.isStringLiteral(node.name)) return true
+      node = node.parent
+    }
+    return false
   }
 
   private isInPackageFile(fileName: string, pkg: WorkspacePackage): boolean {

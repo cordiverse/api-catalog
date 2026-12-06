@@ -87,12 +87,13 @@ describe('extract', () => {
     })
   })
 
-  it('catalogs a re-exported declaration once under its own package', () => {
+  it('catalogs a re-exported declaration once under its own package and tracks default alias', () => {
     const result = entries(catalog({
       core: { 'index.ts': 'export class Context {}' },
       loader: { 'index.ts': `export * from 'core'\nexport { Context as default } from 'core'` },
     }))
-    expect(Object.keys(result)).toEqual(['core:Context'])
+    expect(Object.keys(result).sort()).toEqual(['core:Context', 'loader:default'])
+    expect(result['loader:default'].signature).toBe('export default Context')
   })
 
   it('catalogs an augmented declaration once with its augmentations', () => {
@@ -118,7 +119,8 @@ describe('extract', () => {
         `,
       },
     }))
-    expect(Object.keys(result).sort()).toEqual(['foo:Foo', 'foo:Foo#bar'])
+    expect(Object.keys(result).sort()).toEqual(['foo:Foo', 'foo:Foo#bar', 'foo:default'])
+    expect(result['foo:default'].signature).toBe('export default Foo')
   })
 
   it('describes overloads without the implementation', () => {
@@ -205,5 +207,49 @@ describe('extract', () => {
     // External lib interfaces like PromiseLike are not expanded, and private members are excluded.
     expect(result['foo:Target#then']).toBeUndefined()
     expect(result['foo:Target#secret']).toBeUndefined()
+  })
+
+  it('extracts export default expression assignments and default-only named declarations', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface Opts { enabled: boolean }
+          /** Default component. */
+          export default { name: 'demo', apply(opts: Opts) {} }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          namespace Env {
+            export interface Config { populate?: boolean }
+          }
+          /** Env component. */
+          const Env = { name: 'env' as const }
+          export default Env
+        `,
+      },
+    }))
+    expect(result['foo:default']).toMatchObject({
+      kind: 'variable',
+      signature: [
+        'declare const _default: {',
+        '  name: string;',
+        '  apply(opts: Opts): void;',
+        '}',
+        'export default _default',
+      ].join('\n'),
+      jsdoc: { required: true, documented: true },
+    })
+    expect(result['bar:Env']).toMatchObject({
+      kind: 'variable',
+      defaultOnly: true,
+      jsdoc: { required: true, documented: true },
+    })
+    expect(result['bar:Env.Config']).toMatchObject({ kind: 'interface' })
+    expect(result['bar:default']).toMatchObject({
+      kind: 'variable',
+      signature: 'export default Env',
+      defaultOnly: true,
+    })
   })
 })

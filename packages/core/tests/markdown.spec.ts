@@ -50,14 +50,14 @@ describe('render', () => {
       '',
       '```ts',
       '// packages/foo/src/index.ts:13',
-      'const CustomError: CustomErrorConstructor',
-      'interface CustomError extends Error {',
+      'export const CustomError: CustomErrorConstructor',
+      'export interface CustomError extends Error {',
       '  error: any',
       '  suppressed: any',
       '}',
       '',
       '// packages/foo/src/index.ts:7',
-      'interface CustomErrorConstructor {',
+      'export interface CustomErrorConstructor {',
       '  (error: any, suppressed: any): CustomError;',
       '  new (error: any, suppressed: any): CustomError;',
       '  readonly prototype: CustomError',
@@ -68,8 +68,51 @@ describe('render', () => {
       '',
       '```ts',
       '// packages/foo/src/index.ts:2',
-      '// interface Empty {}',
-      'interface Empty extends Error {}',
+      '// export interface Empty {}',
+      'export interface Empty extends Error {}',
+      '```',
+      '',
+    ].join('\n'))
+  })
+
+  it('renders default-only declarations without export prefix and places export default last', () => {
+    const base = catalog({ foo: { 'index.ts': '' } })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          namespace Env {
+            export interface Config {
+              populate?: boolean
+            }
+          }
+          /** Env component. */
+          const Env = { name: 'env' as const }
+          export default Env
+        `,
+      },
+    })
+    expect(render(diff(base, head))).toBe([
+      '<!-- cordis-api-catalog -->',
+      '',
+      '## `foo`',
+      '',
+      '### Added',
+      '',
+      '```ts',
+      '// packages/foo/src/index.ts:8',
+      'const Env: {',
+      '  name: "env";',
+      '}',
+      '',
+      'namespace Env {',
+      '  // packages/foo/src/index.ts:3',
+      '  interface Config {',
+      '    populate?: boolean | undefined',
+      '  }',
+      '}',
+      '',
+      '// packages/foo/src/index.ts:9',
+      'export default Env',
       '```',
       '',
     ].join('\n'))

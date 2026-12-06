@@ -75,6 +75,8 @@ export interface ApiEntry {
   signature: string
   /** Whether this member was expanded from an `interface extends` clause. */
   inherited?: boolean
+  /** Whether this top-level declaration is exported only via `export default`, not as a named export. */
+  defaultOnly?: boolean
   /** JSDoc metadata used by {@link check}. */
   jsdoc?: JsDocMeta
   /** Unexported same-package symbols referenced by this entry's public signature. */

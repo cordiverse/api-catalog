@@ -3,7 +3,7 @@
   "description": "GitHub Actions entry points for api-catalog",
   "private": true,
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "engines": {
     "node": ">=24"
   },

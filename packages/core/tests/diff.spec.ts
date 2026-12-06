@@ -357,6 +357,19 @@ describe('check', () => {
           export function internalApi(a: Hidden): void {}
         `,
       },
+      bar: {
+        'index.ts': `
+          import type { Visible } from 'foo'
+          declare module 'foo' {
+            interface Visible {
+              /** Augmented field. */
+              extra?: number
+            }
+          }
+          /** Plugin referencing augmented symbol from another package. */
+          export function useVisible(v: Visible): void {}
+        `,
+      },
     })
     expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
       ['foo:exposed', 'forgotten-export', 'function foo:exposed references unexported symbol "Hidden".'],

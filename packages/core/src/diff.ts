@@ -40,7 +40,7 @@ export function diff(base: Catalog, head: Catalog): CatalogDiff {
     if (previous.stability === 'internal' && entry.stability === 'internal') continue
     const changes: ChangeNature[] = []
     if (previous.stability !== entry.stability) changes.push('stability')
-    if (previous.signature !== entry.signature) changes.push('signature')
+    if (previous.signature !== entry.signature || Boolean(previous.defaultOnly) !== Boolean(entry.defaultOnly)) changes.push('signature')
     if (changes.length) result.modified.push({ base: previous, head: entry, changes })
   }
   for (const entry of base.entries) {
