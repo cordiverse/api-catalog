@@ -1,0 +1,354 @@
+import { describe, expect, it } from 'vitest'
+import { check, diff } from '../src/index.ts'
+import { catalog } from './utils.ts'
+
+function compare(base: string, head: string) {
+  return diff(catalog({ foo: { 'index.ts': base } }), catalog({ foo: { 'index.ts': head } }))
+}
+
+describe('diff', () => {
+  it('ignores changes of implementations, comments and locations', () => {
+    const result = compare(`
+      export class A {
+        foo(x: number): number { return x }
+        bar = 1
+      }
+    `, `
+      // A comment.
+
+      export class A {
+        /** Foo. */
+        foo(x: number): number { return x * 2 }
+
+        bar = 2
+      }
+    `)
+    expect(result).toEqual({ added: [], removed: [], modified: [] })
+  })
+
+  it('detects changes of signatures, including inferred types', () => {
+    const result = compare(`
+      export class A {
+        foo(x: number) { return x }
+        bar?: string
+      }
+    `, `
+      export class A {
+        foo(x: number) { return String(x) }
+        readonly bar?: string
+      }
+    `)
+    expect(result.modified.map(({ head, changes }) => [head.id, changes])).toEqual([
+      ['foo:A#bar', ['signature']],
+      ['foo:A#foo', ['signature']],
+    ])
+  })
+
+  it('detects added, removed and stability-changed entries', () => {
+    const result = compare(`
+      export class A {
+        foo() {}
+        bar() {}
+      }
+    `, `
+      export class A {
+        /** Foo. @deprecated */
+        foo() {}
+        baz() {}
+      }
+    `)
+    expect(result.added.map(entry => entry.id)).toEqual(['foo:A#baz'])
+    expect(result.removed.map(entry => entry.id)).toEqual(['foo:A#bar'])
+    expect(result.modified.map(({ head, changes }) => [head.id, changes])).toEqual([['foo:A#foo', ['stability']]])
+  })
+
+  it('omits changes that involve only internal entries', () => {
+    const result = compare(`
+      export class A {
+        /** @internal */
+        foo(x: number) {}
+        /** @internal */
+        bar() {}
+      }
+    `, `
+      export class A {
+        /** @internal */
+        foo(x: string) {}
+        /** @internal */
+        baz() {}
+      }
+    `)
+    expect(result).toEqual({ added: [], removed: [], modified: [] })
+  })
+})
+
+describe('check', () => {
+  it('requires @internal on classes, functions, methods and properties named with an underscore', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** A. */
+          export class _A {}
+          /** f. */
+          export function _f() {}
+          /** v. */
+          export const _v = 1
+          export type _T = string
+          export interface I {
+            _method(): void
+            _property: number
+          }
+          /** B. */
+          export class B {
+            constructor(
+              /** param. */
+              public _param: number,
+            ) {}
+            /** @internal */
+            _internal() {}
+            private _private() {}
+            /**
+             * Exp.
+             * @experimental
+             */
+            _experimental() {}
+            /** Public. */
+            public() {}
+          }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+      ['foo:B#_experimental', 'missing-internal'],
+      ['foo:B#_internal', 'no-internal-member'],
+      ['foo:B#_param', 'missing-internal'],
+      ['foo:I#_method', 'missing-internal'],
+      ['foo:I#_property', 'missing-internal'],
+      ['foo:_A', 'missing-internal'],
+      ['foo:_f', 'missing-internal'],
+    ])
+  })
+
+  it('disallows @internal on members of non-internal classes while allowing it on interfaces and internal classes', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          export interface I {
+            /** @internal */
+            _okInterface(): void
+          }
+          /**
+           * Internal class.
+           * @internal
+           */
+          export class InternalClass {
+            /** @internal */
+            _okInternalClass(): void {}
+          }
+          /** Public class. */
+          export class PublicClass {
+            private _okPrivate = 1
+            /** @internal */
+            badMethod(): void {}
+            /** @internal */
+            static badStatic = 1
+          }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+      ['foo:PublicClass#badMethod', 'no-internal-member'],
+      ['foo:PublicClass.badStatic', 'no-internal-member'],
+    ])
+  })
+
+  it('accepts @internal inherited from a container for underscore-prefixed members', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Internal class.
+           * @internal
+           */
+          export class InternalClass {
+            _inherited() {}
+            /** @internal */
+            _explicit() {}
+          }
+          /**
+           * Experimental class.
+           * @experimental
+           */
+          export class ExperimentalClass {
+            /** Undecorated underscore method. */
+            _notInternal() {}
+          }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule])).toEqual([
+      ['foo:ExperimentalClass#_notInternal', 'missing-internal'],
+    ])
+  })
+
+  it('reports only new violations with a base', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** A. */
+          export class A {
+            /** Existing. */
+            _existing() {}
+            /** @internal */
+            _untagged() {}
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** A. */
+          export class A {
+            /** Existing. */
+            _existing() {}
+            /** Untagged. */
+            _untagged() {}
+            /** Added. */
+            _added() {}
+          }
+        `,
+      },
+    })
+    expect(check(head, base).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+      ['foo:A#_added', 'missing-internal'],
+      ['foo:A#_untagged', 'missing-internal'],
+    ])
+  })
+
+  it('enforces JSDoc scope and exemptions', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          export type PlainType = string
+          export interface PlainInterface {
+            undocumentedProp: number
+            undocumentedMethod(): void
+          }
+          /** Base class. */
+          export abstract class Base {
+            abstract abstractMethod(): void
+            /** Base method. */
+            baseMethod(): void {}
+          }
+          /** Child class. */
+          export class Child extends Base implements PlainInterface {
+            constructor(public paramProp: number) { super() }
+            abstractMethod(): void {}
+            baseMethod(): void {}
+            undocumentedProp = 1
+            undocumentedMethod(): void {}
+            ownMethod(): void {}
+            /** @see Base.baseMethod */
+            linkedMethod(): void {}
+            /** @deprecated Use ownMethod instead. */
+            oldMethod(): void {}
+            [Symbol.iterator]() { return [][Symbol.iterator]() }
+          }
+          export enum MissingEnum { A, B }
+          export const missingConst = 1
+          export function missingFn() {}
+          /**
+           * Internal function.
+           * @internal
+           */
+          export function internalFn() {}
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+      ['foo:Base#abstractMethod', 'missing-jsdoc'],
+      ['foo:Child#ownMethod', 'missing-jsdoc'],
+      ['foo:Child#paramProp', 'missing-jsdoc'],
+      ['foo:MissingEnum', 'missing-jsdoc'],
+      ['foo:missingConst', 'missing-jsdoc'],
+      ['foo:missingFn', 'missing-jsdoc'],
+    ])
+  })
+
+  it('validates modifier tag placement, typed JSDoc tags and @mode on Events', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** Service. */
+          export class Svc {
+            /**
+             * Typed overload.
+             * @param {string} name - key.
+             */
+            get<K extends 'a' | 'b'>(name: K): number
+            get(name: string): any
+            get(name: string) { return 0 }
+
+            /** @experimental Misplaced summary. */
+            badTag(): void {}
+          }
+          export interface Events {
+            /**
+             * Valid emit.
+             * @mode emit
+             */
+            'ok/emit'(id: string): void
+            /** Missing mode. */
+            'bad/missing'(id: string): void
+            /**
+             * Invalid mode value.
+             * @mode broadcast
+             */
+            'bad/value'(id: string): void
+            /**
+             * Mismatched next.
+             * @mode emit
+             */
+            'bad/next'(id: string, next: () => void): void
+            /**
+             * Missing next.
+             * @mode waterfall
+             */
+            'bad/waterfall'(id: string): void
+          }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+      ['foo:Events#"bad/missing"', 'event-mode'],
+      ['foo:Events#"bad/next"', 'event-mode'],
+      ['foo:Events#"bad/value"', 'event-mode'],
+      ['foo:Events#"bad/waterfall"', 'event-mode'],
+      ['foo:Svc#badTag', 'invalid-tag-position'],
+      ['foo:Svc#badTag', 'missing-jsdoc'],
+      ['foo:Svc#get', 'jsdoc-param-type'],
+    ])
+  })
+
+  it('reports unexported same-package symbols referenced by public APIs', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          interface Hidden { x: number }
+          export interface Visible { y: number }
+          /** Public API referencing hidden type. */
+          export function exposed(a: Hidden, b: Visible): void {}
+          /**
+           * Internal API may reference hidden type.
+           * @internal
+           */
+          export function internalApi(a: Hidden): void {}
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.entry.id, issue.rule, issue.message])).toEqual([
+      ['foo:exposed', 'forgotten-export', 'function foo:exposed references unexported symbol "Hidden".'],
+    ])
+  })
+})

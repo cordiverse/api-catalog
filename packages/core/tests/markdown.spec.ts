@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest'
+import { check, diff, render, REPORT_MARKER } from '../src/index.ts'
+import { catalog } from './utils.ts'
+
+describe('render', () => {
+  it('uses cordis-api-catalog marker and reports no changes for an empty diff', () => {
+    const empty = { added: [], removed: [], modified: [] }
+    expect(REPORT_MARKER).toBe('<!-- cordis-api-catalog -->')
+    expect(render(empty)).toBe([
+      '<!-- cordis-api-catalog -->',
+      '## API Changes',
+      '',
+      'No API changes.',
+      '',
+    ].join('\n'))
+  })
+
+  it('renders added, modified and removed APIs as TypeScript code blocks wrapped in containers', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** Foo class. */
+          export class Foo {
+            /** Stable method whose signature changes. */
+            sigOnly(x: number): number { return x }
+            /**
+             * Deprecated method whose signature changes.
+             * @deprecated Use sigOnly.
+             */
+            depSig(x: number): void {}
+            /**
+             * Experimental method becoming deprecated.
+             * @experimental
+             */
+            stabOnly(): void {}
+            /**
+             * Experimental method becoming stable.
+             * @experimental
+             */
+            graduate(): void {}
+            /**
+             * Experimental method changing both stability and signature.
+             * @experimental
+             */
+            both(x: number): void {}
+            /** Static property becoming experimental. */
+            static flag = true
+            /** Removed method. */
+            oldMethod(): void {}
+          }
+          export namespace Ns {
+            /** Removed helper. */
+            export function gone(): void {}
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** Foo class. */
+          export class Foo {
+            /** Stable method whose signature changes. */
+            sigOnly(x: string): string { return x }
+            /**
+             * Deprecated method whose signature changes.
+             * @deprecated Use sigOnly.
+             */
+            depSig(x: string): void {}
+            /**
+             * Deprecated method.
+             * @deprecated Use graduate.
+             */
+            stabOnly(): void {}
+            /** Graduated method. */
+            graduate(): void {}
+            /**
+             * Deprecated method changing both.
+             * @deprecated
+             */
+            both(x: string): void {}
+            /**
+             * Static property becoming experimental.
+             * @experimental
+             */
+            static flag = true
+            /**
+             * Added method.
+             * @experimental
+             */
+            addedMethod(): void {}
+          }
+          export namespace Ns {
+            /** Added type. */
+            export type Item = string
+          }
+        `,
+      },
+    })
+
+    const output = render(diff(base, head))
+
+    expect(output).toBe([
+      '<!-- cordis-api-catalog -->',
+      '## API Changes',
+      '',
+      '### Added APIs',
+      '',
+      '#### `foo`',
+      '',
+      '```ts',
+      'interface Foo {',
+      '  // packages/foo/src/index.ts:32',
+      '  /** @experimental */',
+      '  addedMethod(): void',
+      '}',
+      '',
+      'namespace Ns {',
+      '  // packages/foo/src/index.ts:36',
+      '  type Item = string;',
+      '}',
+      '```',
+      '',
+      '### Modified APIs',
+      '',
+      '#### `foo`',
+      '',
+      '```ts',
+      'class Foo {',
+      '  // packages/foo/src/index.ts:22',
+      '  // /** @experimental */',
+      '  // both(x: number): void',
+      '  /** @deprecated */',
+      '  both(x: string): void',
+      '',
+      '  // packages/foo/src/index.ts:10',
+      '  /** @deprecated */',
+      '  // depSig(x: number): void',
+      '  depSig(x: string): void',
+      '',
+      '  // packages/foo/src/index.ts:17',
+      '  // /** @experimental */',
+      '  graduate(): void',
+      '',
+      '  // packages/foo/src/index.ts:5',
+      '  // sigOnly(x: number): number',
+      '  sigOnly(x: string): string',
+      '',
+      '  // packages/foo/src/index.ts:15',
+      '  // /** @experimental */',
+      '  /** @deprecated */',
+      '  stabOnly(): void',
+      '',
+      '  // packages/foo/src/index.ts:27',
+      '  /** @experimental */',
+      '  static flag: boolean',
+      '}',
+      '```',
+      '',
+      '### Removed APIs',
+      '',
+      '#### `foo`',
+      '',
+      '```ts',
+      'interface Foo {',
+      '  // packages/foo/src/index.ts:29',
+      '  oldMethod(): void',
+      '}',
+      '',
+      'namespace Ns {',
+      '  // packages/foo/src/index.ts:33',
+      '  function gone(): void',
+      '}',
+      '```',
+      '',
+    ].join('\n'))
+  })
+
+  it('renders API check issues as a linked table', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': 'export function undocumented(): void {}\n',
+      },
+    })
+    const output = render({ added: [], removed: [], modified: [] }, {
+      repository: 'https://github.com/cordiverse/cordis',
+      headCommit: 'abcdef',
+      issues: check(head),
+    })
+    expect(output).toContain('### API Check Issues')
+    expect(output).toContain('[packages/foo/src/index.ts:1](https://github.com/cordiverse/cordis/blob/abcdef/packages/foo/src/index.ts#L1)')
+    expect(output).toContain('`missing-jsdoc`')
+  })
+})

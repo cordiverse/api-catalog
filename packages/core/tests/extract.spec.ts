@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest'
+import { catalog, entries } from './utils.ts'
+
+describe('extract', () => {
+  it('determines stability from tags and containers', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** A. */
+          export class A {
+            /** Stable. */
+            stable() {}
+            /** Experimental. @experimental */
+            experimental() {}
+            /** Deprecated. @deprecated Use \`stable()\`. */
+            deprecated() {}
+            /** Internal. @internal */
+            internal() {}
+            /** Underscored. */
+            _underscored() {}
+          }
+
+          /** B. @experimental */
+          export class B {
+            /** Inherited. */
+            inherited() {}
+            /** Own. @deprecated */
+            own() {}
+          }
+        `,
+      },
+    }))
+    expect(result['foo:A#stable'].stability).toBe('stable')
+    expect(result['foo:A#experimental'].stability).toBe('experimental')
+    expect(result['foo:A#deprecated'].stability).toBe('deprecated')
+    expect(result['foo:A#internal'].stability).toBe('internal')
+    expect(result['foo:A#_underscored'].stability).toBe('stable')
+    expect(result['foo:B#inherited'].stability).toBe('experimental')
+    expect(result['foo:B#own'].stability).toBe('deprecated')
+  })
+
+  it('includes protected members and excludes private members', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export class A {
+            constructor(protected ctx: string, private secret: string) {}
+            protected foo() {}
+            private bar() {}
+            #baz() {}
+          }
+          class Hidden {}
+        `,
+      },
+    }))
+    expect(result['foo:A#ctx'].signature).toBe('protected ctx: string')
+    expect(result['foo:A#foo'].signature).toBe('protected foo(): void')
+    expect(Object.keys(result)).not.toContain('foo:A#secret')
+    expect(Object.keys(result)).not.toContain('foo:A#bar')
+    expect(Object.keys(result).filter(id => id.includes('baz') || id.includes('Hidden'))).toEqual([])
+  })
+
+  it('merges module augmentations into the augmented declaration', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          export class Context {}
+        `,
+      },
+      timer: {
+        'index.ts': `
+          import { Context } from 'core'
+
+          declare module 'core' {
+            interface Context {
+              /** The timer. */
+              timer: number
+            }
+          }
+        `,
+      },
+    }))
+    expect(result['core:Context#timer']).toMatchObject({
+      file: 'packages/timer/src/index.ts',
+      line: 7,
+      signature: 'timer: number',
+    })
+  })
+
+  it('catalogs a re-exported declaration once under its own package', () => {
+    const result = entries(catalog({
+      core: { 'index.ts': 'export class Context {}' },
+      loader: { 'index.ts': `export * from 'core'\nexport { Context as default } from 'core'` },
+    }))
+    expect(Object.keys(result)).toEqual(['core:Context'])
+  })
+
+  it('catalogs an augmented declaration once with its augmentations', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          interface Foo {}
+          class Foo {}
+          namespace Foo {}
+          export { Foo }
+          export default Foo
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import 'foo'
+
+          declare module 'foo' {
+            interface Foo {
+              bar(): void
+            }
+          }
+        `,
+      },
+    }))
+    expect(Object.keys(result).sort()).toEqual(['foo:Foo', 'foo:Foo#bar'])
+  })
+
+  it('describes overloads without the implementation', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** Foo. @experimental */
+          export function foo(x: string): string
+          export function foo(x: number): number
+          /** The implementation. @deprecated */
+          export function foo(x: any) { return x }
+        `,
+      },
+    }))
+    expect(result['foo:foo'].signature).toBe('function foo(x: string): string\nfunction foo(x: number): number')
+    expect(result['foo:foo'].line).toBe(3)
+    expect(result['foo:foo'].stability).toBe('experimental')
+  })
+
+  it('expands members inherited from Pick, Record and local interfaces', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export type Level = 'info' | 'warn'
+          export interface Base<T> {
+            /** The value. */
+            value: T
+            /**
+             * Experimental helper.
+             * @experimental
+             */
+            helper(): T
+          }
+          export class Service {
+            /** Get item. */
+            get(name: string): number { return 0 }
+            /**
+             * Set item.
+             * @experimental
+             */
+            set(name: string, value: number): void {}
+            private secret() {}
+          }
+          export interface Target extends Pick<Service, 'get' | 'set'>, Base<string>, Record<Level, (msg: string) => void>, PromiseLike<void> {
+            /** Own property. */
+            own: boolean
+          }
+        `,
+      },
+    }))
+    expect(result['foo:Target#get']).toMatchObject({
+      kind: 'method',
+      stability: 'stable',
+      inherited: true,
+      signature: 'get(name: string): number',
+    })
+    expect(result['foo:Target#set']).toMatchObject({
+      kind: 'method',
+      stability: 'experimental',
+      inherited: true,
+      signature: 'set(name: string, value: number): void',
+    })
+    expect(result['foo:Target#value']).toMatchObject({
+      kind: 'property',
+      inherited: true,
+      signature: 'value: string',
+    })
+    expect(result['foo:Target#helper']).toMatchObject({
+      kind: 'method',
+      stability: 'experimental',
+      inherited: true,
+      signature: 'helper(): string',
+    })
+    expect(result['foo:Target#info']).toMatchObject({
+      kind: 'property',
+      inherited: true,
+      signature: 'info: (msg: string) => void',
+    })
+    expect(result['foo:Target#warn']).toMatchObject({
+      kind: 'property',
+      inherited: true,
+      signature: 'warn: (msg: string) => void',
+    })
+    // External lib interfaces like PromiseLike are not expanded, and private members are excluded.
+    expect(result['foo:Target#then']).toBeUndefined()
+    expect(result['foo:Target#secret']).toBeUndefined()
+  })
+})

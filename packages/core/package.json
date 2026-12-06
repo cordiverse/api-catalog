@@ -1,0 +1,45 @@
+{
+  "name": "@cordisjs/api-catalog-core",
+  "description": "Extract, compare and check the public API of a TypeScript workspace",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "author": "Shigma <shigma10826@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cordiverse/api-catalog.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/cordiverse/api-catalog/issues"
+  },
+  "homepage": "https://github.com/cordiverse/api-catalog",
+  "keywords": [
+    "api",
+    "typescript",
+    "jsdoc",
+    "stability",
+    "catalog"
+  ],
+  "peerDependencies": {
+    "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
