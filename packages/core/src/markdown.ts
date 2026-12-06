@@ -31,6 +31,14 @@ interface ScopeNode {
   children: Map<string, ScopeNode>
 }
 
+interface ItemRenderOptions {
+  containerStability?: Stability
+  stripNamespaceLine?: boolean
+  omitLocation?: boolean
+}
+
+const CONTAINER_HEADER_RE = /^(?:abstract\s+)?(?:class|interface)\s+/
+
 function cell(text: string) {
   return text.replace(/\|/g, '\\|').replace(/\n/g, ' ')
 }
@@ -55,16 +63,26 @@ function stabilityTag(stability: Stability) {
   return stability === 'stable' ? undefined : `/** @${stability} */`
 }
 
-function formatSignature(signature: string, isStatic?: boolean, stripNamespaceLine = false) {
+function ensureContainerBraces(line: string) {
+  if (CONTAINER_HEADER_RE.test(line) && !line.endsWith('{') && !line.endsWith('}')) {
+    return `${line} {}`
+  }
+  return line
+}
+
+function formatSignature(signature: string, isStatic?: boolean, stripNamespaceLine = false, closeHeaders = true) {
   let lines = signature.split('\n')
   if (stripNamespaceLine) {
     const filtered = lines.filter(line => line !== 'namespace')
     if (filtered.length) lines = filtered
   }
-  if (!isStatic) return lines
   return lines.map((line) => {
-    if (line.startsWith('protected ')) return 'protected static ' + line.slice('protected '.length)
-    return 'static ' + line
+    if (isStatic) {
+      return line.startsWith('protected ')
+        ? 'protected static ' + line.slice('protected '.length)
+        : 'static ' + line
+    }
+    return closeHeaders ? ensureContainerBraces(line) : line
   })
 }
 
@@ -82,9 +100,10 @@ function joinBlocks(blocks: string[][]) {
   return result
 }
 
-function renderItemLines(item: RenderItem, containerStability?: Stability, stripNamespaceLine = false) {
+function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   const { entry, base, changes, isStatic } = item
-  const lines: string[] = [`// ${entry.file}:${entry.line}`]
+  const { containerStability, stripNamespaceLine = false, omitLocation = false } = options
+  const lines: string[] = omitLocation ? [] : [`// ${entry.file}:${entry.line}`]
 
   if (!base || !changes) {
     const tag = stabilityTag(entry.stability)
@@ -161,35 +180,46 @@ function isClassContainer(node: ScopeNode) {
   })
 }
 
-function getMergeableHeader(self: RenderItem | undefined) {
-  if (!self || self.changes?.includes('signature')) return
+function getMergeableHeaderIndex(self: RenderItem | undefined) {
+  if (!self || self.changes?.includes('signature')) return -1
   const sigLines = self.entry.signature.split('\n').filter(line => line !== 'namespace')
-  if (sigLines.length !== 1) return
-  const header = sigLines[0]
-  if (header.startsWith('class ') || header.startsWith('interface ')) return header
+  const matches = sigLines.flatMap((line, index) => (CONTAINER_HEADER_RE.test(line) ? [index] : []))
+  return matches.length === 1 ? matches[0] : -1
 }
 
 function renderScope(node: ScopeNode): string[][] {
   const blocks: string[][] = []
   const hasNamespaceChildren = node.children.size > 0
-  const mergeableHeader = node.members.length ? getMergeableHeader(node.self) : undefined
+  const mergeableIndex = node.members.length ? getMergeableHeaderIndex(node.self) : -1
   const selfIsBareNamespace = node.self && !node.self.changes?.includes('signature')
     && node.self.entry.signature === 'namespace' && hasNamespaceChildren
-  const selfConsumed = Boolean(mergeableHeader || selfIsBareNamespace)
+  const selfConsumed = mergeableIndex >= 0 || Boolean(selfIsBareNamespace)
 
   if (node.self && !selfConsumed) {
-    blocks.push(renderItemLines(node.self, undefined, hasNamespaceChildren))
+    blocks.push(renderItemLines(node.self, { stripNamespaceLine: hasNamespaceChildren }))
   }
 
   if (node.members.length) {
-    if (mergeableHeader && node.self) {
-      const headerLines = renderItemLines(node.self, undefined, true)
-      const last = headerLines.pop()!
-      const body = joinBlocks(node.members.map(member => renderItemLines(member, node.self!.base ? undefined : node.self!.entry.stability)))
-      blocks.push([...headerLines, `${last} {`, ...indent(body), '}'])
+    if (mergeableIndex >= 0 && node.self) {
+      const wholeContainer = !node.self.base
+      const sigLines = formatSignature(node.self.entry.signature, false, true, false)
+      const prefixLines = renderItemLines(node.self, { stripNamespaceLine: true }).slice(0, -sigLines.length)
+      const body = node.members.flatMap(member => renderItemLines(member, {
+        containerStability: wholeContainer ? node.self!.entry.stability : undefined,
+        omitLocation: wholeContainer,
+      }))
+      const merged: string[] = [...prefixLines]
+      for (let i = 0; i < sigLines.length; i++) {
+        if (i === mergeableIndex) {
+          merged.push(`${sigLines[i]} {`, ...indent(body), '}')
+        } else {
+          merged.push(ensureContainerBraces(sigLines[i]))
+        }
+      }
+      blocks.push(merged)
     } else {
       const keyword = isClassContainer(node) ? 'class' : 'interface'
-      const body = joinBlocks(node.members.map(member => renderItemLines(member)))
+      const body = node.members.flatMap(member => renderItemLines(member))
       blocks.push([`${keyword} ${node.name} {`, ...indent(body), '}'])
     }
   }
@@ -214,7 +244,7 @@ function renderScope(node: ScopeNode): string[][] {
 
 function renderSection(title: string, items: RenderItem[], lines: string[]) {
   if (!items.length) return
-  lines.push(`### ${title}`, '')
+  lines.push(`## ${title}`, '')
   const byModule = new Map<string, RenderItem[]>()
   for (const item of items) {
     const mod = item.entry.module
@@ -228,7 +258,7 @@ function renderSection(title: string, items: RenderItem[], lines: string[]) {
     for (const child of tree.children.values()) {
       blocks.push(...renderScope(child))
     }
-    lines.push(`#### ${code(mod)}`, '', block('ts', joinBlocks(blocks).join('\n')), '')
+    lines.push(`### ${code(mod)}`, '', block('ts', joinBlocks(blocks).join('\n')), '')
   }
 }
 
@@ -239,7 +269,7 @@ function toModifiedItem(item: ModifiedEntry): RenderItem {
 /** Render a diff and check issues as a Markdown report. */
 export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   const { headCommit, issues = [] } = options
-  const lines: string[] = [REPORT_MARKER, '## API Changes', '']
+  const lines: string[] = [REPORT_MARKER, '']
   if (!diff.added.length && !diff.removed.length && !diff.modified.length) {
     lines.push('No API changes.', '')
   }
@@ -247,7 +277,7 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   renderSection('Modified APIs', diff.modified.map(toModifiedItem), lines)
   renderSection('Removed APIs', diff.removed.map(entry => ({ entry })), lines)
   if (issues.length) {
-    lines.push('### API Check Issues', '', '| API | Location | Rule | Message |', '| --- | --- | --- | --- |')
+    lines.push('## API Check Issues', '', '| API | Location | Rule | Message |', '| --- | --- | --- | --- |')
     for (const { entry, rule, message } of issues) {
       lines.push(`| ${code(entry.id)} | ${link(entry, options, headCommit)} | ${code(rule)} | ${cell(message)} |`)
     }

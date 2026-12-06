@@ -3,19 +3,81 @@ import { check, diff, render, REPORT_MARKER } from '../src/index.ts'
 import { catalog } from './utils.ts'
 
 describe('render', () => {
-  it('uses cordis-api-catalog marker and reports no changes for an empty diff', () => {
+  it('uses cordis-api-catalog marker with a trailing blank line and reports no changes for an empty diff', () => {
     const empty = { added: [], removed: [], modified: [] }
     expect(REPORT_MARKER).toBe('<!-- cordis-api-catalog -->')
     expect(render(empty)).toBe([
       '<!-- cordis-api-catalog -->',
-      '## API Changes',
       '',
       'No API changes.',
       '',
     ].join('\n'))
   })
 
-  it('renders added, modified and removed APIs as TypeScript code blocks wrapped in containers', () => {
+  it('renders whole-added interfaces without per-member locations and keeps valid TypeScript syntax', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': 'export interface Empty {}\n',
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          export interface Empty extends Error {}
+          export interface CustomError extends Error {
+            error: any
+            suppressed: any
+          }
+          export interface CustomErrorConstructor {
+            new (error: any, suppressed: any): CustomError
+            (error: any, suppressed: any): CustomError
+            readonly prototype: CustomError
+          }
+          /** Custom error constructor. */
+          export const CustomError: CustomErrorConstructor = null as any
+        `,
+      },
+    })
+
+    const output = render(diff(base, head))
+
+    expect(output).toBe([
+      '<!-- cordis-api-catalog -->',
+      '',
+      '## Added APIs',
+      '',
+      '### `foo`',
+      '',
+      '```ts',
+      '// packages/foo/src/index.ts:13',
+      'const CustomError: CustomErrorConstructor',
+      'interface CustomError extends Error {',
+      '  error: any',
+      '  suppressed: any',
+      '}',
+      '',
+      '// packages/foo/src/index.ts:7',
+      'interface CustomErrorConstructor {',
+      '  (error: any, suppressed: any): CustomError;',
+      '  new (error: any, suppressed: any): CustomError;',
+      '  readonly prototype: CustomError',
+      '}',
+      '```',
+      '',
+      '## Modified APIs',
+      '',
+      '### `foo`',
+      '',
+      '```ts',
+      '// packages/foo/src/index.ts:2',
+      '// interface Empty {}',
+      'interface Empty extends Error {}',
+      '```',
+      '',
+    ].join('\n'))
+  })
+
+  it('renders added, modified and removed APIs compactly in containers', () => {
     const base = catalog({
       foo: {
         'index.ts': `
@@ -102,11 +164,10 @@ describe('render', () => {
 
     expect(output).toBe([
       '<!-- cordis-api-catalog -->',
-      '## API Changes',
       '',
-      '### Added APIs',
+      '## Added APIs',
       '',
-      '#### `foo`',
+      '### `foo`',
       '',
       '```ts',
       'interface Foo {',
@@ -121,9 +182,9 @@ describe('render', () => {
       '}',
       '```',
       '',
-      '### Modified APIs',
+      '## Modified APIs',
       '',
-      '#### `foo`',
+      '### `foo`',
       '',
       '```ts',
       'class Foo {',
@@ -132,34 +193,29 @@ describe('render', () => {
       '  // both(x: number): void',
       '  /** @deprecated */',
       '  both(x: string): void',
-      '',
       '  // packages/foo/src/index.ts:10',
       '  /** @deprecated */',
       '  // depSig(x: number): void',
       '  depSig(x: string): void',
-      '',
       '  // packages/foo/src/index.ts:17',
       '  // /** @experimental */',
       '  graduate(): void',
-      '',
       '  // packages/foo/src/index.ts:5',
       '  // sigOnly(x: number): number',
       '  sigOnly(x: string): string',
-      '',
       '  // packages/foo/src/index.ts:15',
       '  // /** @experimental */',
       '  /** @deprecated */',
       '  stabOnly(): void',
-      '',
       '  // packages/foo/src/index.ts:27',
       '  /** @experimental */',
       '  static flag: boolean',
       '}',
       '```',
       '',
-      '### Removed APIs',
+      '## Removed APIs',
       '',
-      '#### `foo`',
+      '### `foo`',
       '',
       '```ts',
       'interface Foo {',
@@ -187,7 +243,7 @@ describe('render', () => {
       headCommit: 'abcdef',
       issues: check(head),
     })
-    expect(output).toContain('### API Check Issues')
+    expect(output).toContain('## API Check Issues')
     expect(output).toContain('[packages/foo/src/index.ts:1](https://github.com/cordiverse/cordis/blob/abcdef/packages/foo/src/index.ts#L1)')
     expect(output).toContain('`missing-jsdoc`')
   })

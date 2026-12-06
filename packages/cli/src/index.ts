@@ -262,7 +262,7 @@ export async function runComment(options: CommentOptions): Promise<CommentResult
   const number = Number(meta.number)
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`invalid pull request number ${meta.number}`)
   let report = readFileSync(join(dir, 'report.md'), 'utf8')
-  if (!report.startsWith(REPORT_MARKER)) report = REPORT_MARKER + '\n' + report
+  if (!report.startsWith(REPORT_MARKER)) report = REPORT_MARKER + '\n\n' + report
 
   const run = readEvent().workflow_run
   const pull = await request(apiUrl, token, `/repos/${repository}/pulls/${number}`)
