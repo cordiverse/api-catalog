@@ -242,24 +242,13 @@ function renderScope(node: ScopeNode): string[][] {
   return blocks
 }
 
-function renderSection(title: string, items: RenderItem[], lines: string[]) {
-  if (!items.length) return
-  lines.push(`## ${title}`, '')
-  const byModule = new Map<string, RenderItem[]>()
-  for (const item of items) {
-    const mod = item.entry.module
-    let list = byModule.get(mod)
-    if (!list) byModule.set(mod, list = [])
-    list.push(item)
+function renderItemsBlock(items: RenderItem[]) {
+  const tree = buildModuleTree(items)
+  const blocks: string[][] = []
+  for (const child of tree.children.values()) {
+    blocks.push(...renderScope(child))
   }
-  for (const [mod, modItems] of byModule) {
-    const tree = buildModuleTree(modItems)
-    const blocks: string[][] = []
-    for (const child of tree.children.values()) {
-      blocks.push(...renderScope(child))
-    }
-    lines.push(`### ${code(mod)}`, '', block('ts', joinBlocks(blocks).join('\n')), '')
-  }
+  return block('ts', joinBlocks(blocks).join('\n'))
 }
 
 function toModifiedItem(item: ModifiedEntry): RenderItem {
@@ -272,10 +261,25 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   const lines: string[] = [REPORT_MARKER, '']
   if (!diff.added.length && !diff.removed.length && !diff.modified.length) {
     lines.push('No API changes.', '')
+  } else {
+    const byModule = new Map<string, { added: RenderItem[]; modified: RenderItem[]; removed: RenderItem[] }>()
+    const ensure = (mod: string) => {
+      let group = byModule.get(mod)
+      if (!group) byModule.set(mod, group = { added: [], modified: [], removed: [] })
+      return group
+    }
+    for (const entry of diff.added) ensure(entry.module).added.push({ entry })
+    for (const item of diff.modified) ensure(item.head.module).modified.push(toModifiedItem(item))
+    for (const entry of diff.removed) ensure(entry.module).removed.push({ entry })
+
+    for (const mod of [...byModule.keys()].sort()) {
+      const group = byModule.get(mod)!
+      lines.push(`## ${code(mod)}`, '')
+      if (group.added.length) lines.push('### Added', '', renderItemsBlock(group.added), '')
+      if (group.modified.length) lines.push('### Modified', '', renderItemsBlock(group.modified), '')
+      if (group.removed.length) lines.push('### Removed', '', renderItemsBlock(group.removed), '')
+    }
   }
-  renderSection('Added APIs', diff.added.map(entry => ({ entry })), lines)
-  renderSection('Modified APIs', diff.modified.map(toModifiedItem), lines)
-  renderSection('Removed APIs', diff.removed.map(entry => ({ entry })), lines)
   if (issues.length) {
     lines.push('## API Check Issues', '', '| API | Location | Rule | Message |', '| --- | --- | --- | --- |')
     for (const { entry, rule, message } of issues) {
