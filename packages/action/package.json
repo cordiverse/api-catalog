@@ -1,0 +1,14 @@
+{
+  "name": "@cordisjs/api-catalog-action",
+  "description": "GitHub Actions entry points for api-catalog",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "license": "MIT",
+  "dependencies": {
+    "@actions/artifact": "^6.3.1",
+    "@actions/core": "^3.0.1",
+    "@cordisjs/api-catalog": "^0.1.0",
+    "@cordisjs/api-catalog-core": "^0.1.0"
+  }
+}
