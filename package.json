@@ -9,17 +9,17 @@
   ],
   "license": "MIT",
   "scripts": {
-    "lint": "eslint --cache --ext .ts .",
+    "lint": "oxlint",
     "build": "yarn yakumo esbuild && yarn yakumo tsc && yarn build:action",
     "build:action": "tsc --noEmit -p packages/action/tsconfig.json && node packages/action/build.mjs",
     "test": "yarn yakumo vitest",
     "api-catalog": "node --import tsx packages/cli/src/bin.ts"
   },
   "devDependencies": {
-    "@cordisjs/eslint-config": "^1.1.1",
+    "@cordisjs/oxlint-config": "^1.0.0",
     "@types/node": "^25.3.5",
     "esbuild": "^0.28.0",
-    "eslint": "^8.57.1",
+    "oxlint": "^1.93.0",
     "tsx": "npm:@cordisjs/tsx@4.23.15-fix.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.5",
