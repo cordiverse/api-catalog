@@ -1,0 +1,143 @@
+# api-catalog
+
+api-catalog extracts the public API of a TypeScript workspace, compares it between the base and the head of a pull request, checks JSDoc annotations, stability tags and export completeness, and maintains a pull request comment summarizing the changes.
+
+| Action | Description |
+| --- | --- |
+| `cordiverse/api-catalog@v0` | Compare the workspace against the base branch, check API rules and upload the report artifact |
+| `cordiverse/api-catalog/comment@v0` | Download the report artifact from a completed `workflow_run` and post or update the pull request comment |
+
+## GitHub Actions
+
+Both actions are self-contained and require no package installation in the target repository. Separating report generation into a dedicated `pull_request` workflow allows it to run in parallel with build and test jobs and immediately trigger the `workflow_run` comment workflow upon completion, while keeping write permissions isolated from untrusted pull request code.
+
+```yaml
+# .github/workflows/api-catalog.yml
+name: API Catalog
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - run: npm install -g --force corepack@latest && corepack enable
+      - run: yarn
+      - uses: cordiverse/api-catalog@v0
+```
+
+```yaml
+# .github/workflows/api-catalog-comment.yml
+name: API Catalog Comment
+
+on:
+  workflow_run:
+    workflows: [API Catalog]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cordiverse/api-catalog/comment@v0
+```
+
+`cordiverse/api-catalog@v0` uploads the report artifact before failing on check issues, and `cordiverse/api-catalog/comment@v0` skips cleanly if the triggering workflow run did not produce the artifact. For repositories that do not accept fork pull requests and grant `pull-requests: write` to the `pull_request` workflow, pass `comment: true` to `cordiverse/api-catalog@v0` to post the comment within the same job.
+
+### `cordiverse/api-catalog`
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `base` | `origin/<base_ref>` | Git ref to compare against. |
+| `root` | `.` | Workspace root directory. |
+| `out` | `api-catalog` | Output directory for `base.json`, `head.json`, `report.md` and `pr.json`. |
+| `repository` | current repository | Repository URL for source links. |
+| `number` | current PR | Pull request number. |
+| `artifact` | `api-catalog` | Artifact name to upload. Set to `''` to skip uploading. |
+| `comment` | `'false'` | Create or update the pull request comment directly. |
+| `token` | `${{ github.token }}` | GitHub token used when `comment` is `'true'`. |
+| `fail-on-issue` | `'true'` | Fail the step if any API check issues are found. |
+
+Outputs: `has-changes` (`'true'` or `'false'`), `issues` (issue count) and `report-path` (path to `report.md`).
+
+### `cordiverse/api-catalog/comment`
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `artifact` | `api-catalog` | Artifact name produced by the pull request workflow. |
+| `dir` | `''` | Local report directory. When set, skips downloading the artifact. |
+| `run-id` | triggering `workflow_run` | Workflow run ID to download the artifact from. |
+| `token` | `${{ github.token }}` | GitHub token with `actions: read` and `pull-requests: write`. |
+
+Release tags (`vX.Y.Z` and floating `vX`) include the pre-bundled action entry points, published automatically when the `version` in [`packages/action/package.json`](packages/action/package.json) changes on `main`.
+
+## Catalog
+
+The catalog contains every declaration that is reachable from an entry point of a non-private workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types.
+
+The `api-catalog` field in the root `package.json` may override the workspace package globs:
+
+```json
+{
+  "api-catalog": {
+    "workspaces": ["packages/*"]
+  }
+}
+```
+
+Private members, `#private` members and declarations that are not exported are not part of the catalog. Protected members are part of it.
+
+Each entry has an identifier of the form `<module>:<path>`, such as `cordis:Context#use` for an instance member and `cordis:Service.init` for a static or namespace member.
+
+### Stability
+
+| Stability | Condition |
+| --- | --- |
+| `internal` | The entry is tagged with `@internal`. |
+| `deprecated` | The entry is tagged with `@deprecated`. |
+| `experimental` | The entry is tagged with `@experimental`. |
+| `stable` | The entry has none of these tags. |
+
+An entry without these tags inherits the stability of its container, such as the class of a method, when that stability is not `stable`.
+
+### Signature
+
+The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API.
+
+## API Check Rules
+
+Checks run on non-inherited entries:
+
+- `missing-internal`: an exported class or function, or a non-private method or property, whose name starts with an underscore must either be made private/unexported or be tagged with `@internal` (directly or via an `@internal` container).
+- `no-internal-member`: methods and properties of non-internal classes must use `private` instead of `@internal`.
+- `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, and members on `Context` and `Events`) must carry JSDoc prose, `@see` or `@deprecated`. Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, constructors, and untyped fallback overloads.
+- `invalid-tag-position`: modifier tags (`@experimental`, `@internal`) must not carry trailing text; place summary prose before the tag.
+- `jsdoc-param-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
+- `event-mode`: every non-internal event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
+- `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be exported (at least via `export type`) from that package.
+
+Given a base catalog, an issue is exempt if the base catalog reports the same issue for the same entry.
+
+## Packages
+
+| Package | Description |
+| --- | --- |
+| [`@cordisjs/api-catalog-core`](packages/core) | Programmatic API for extraction, comparison, rule checking and Markdown reporting |
+| [`@cordisjs/api-catalog`](packages/cli) | Command line interface (`api-catalog`); see [`packages/cli/README.md`](packages/cli/README.md) |
