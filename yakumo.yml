@@ -1,4 +1,8 @@
-- name: yakumo
-- name: yakumo-tsc
-- name: yakumo-esbuild
-- name: yakumo-vitest
+- id: yakumo
+  name: yakumo
+- id: yakumo-tsc
+  name: yakumo-tsc
+- id: yakumo-esbuild
+  name: yakumo-esbuild
+- id: yakumo-vitest
+  name: yakumo-vitest
