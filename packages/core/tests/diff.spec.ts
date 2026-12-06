@@ -112,6 +112,11 @@ describe('check', () => {
              * @experimental
              */
             _experimental() {}
+            /**
+             * Legacy.
+             * @deprecated Use public() instead.
+             */
+            _deprecated() {}
             /** Public. */
             public() {}
           }
@@ -119,7 +124,6 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:B#_experimental', 'missing-internal'],
       ['foo:B#_internal', 'no-internal-member'],
       ['foo:B#_param', 'missing-internal'],
       ['foo:I#_method', 'missing-internal'],
@@ -439,6 +443,37 @@ describe('check', () => {
     expect(check(head, base).map(issue => [issue.id, issue.rule])).toEqual([
       ['foo:Store.token', 'cross-package-private'],
       ['foo:Store#owner', 'cross-package-private'],
+    ])
+  })
+
+  it('exempts computed-symbol overrides and requires JSDoc on merged class-interface members', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          const kHook = Symbol('hook')
+          /** Base class. */
+          export class Base {
+            /** Hook key. */
+            static readonly hook: typeof kHook = kHook;
+            /** Base hook. */
+            [kHook](): void {}
+          }
+          /** Derived class. */
+          export class Derived extends Base {
+            [Base.hook](): void {}
+          }
+          export interface Merged {
+            /** Documented method. */
+            documented(): void
+            undocumented(): void
+          }
+          /** Merged class. */
+          export class Merged {}
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.id, issue.rule])).toEqual([
+      ['foo:Merged#undocumented', 'missing-jsdoc'],
     ])
   })
 })

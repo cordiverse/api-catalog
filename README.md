@@ -125,7 +125,7 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 Checks run on non-inherited entries:
 
-- `missing-internal`: an exported class or function, or a non-private method or property, whose name starts with an underscore must either be made private/unexported or be tagged with `@internal` (directly or via an `@internal` container).
+- `missing-internal`: an exported class or function, or a non-private method or property, whose name starts with an underscore must either be made private/unexported, be tagged with `@internal` or `@deprecated` (directly or via a container), or be tagged directly with `@experimental`.
 - `no-internal-member`: methods and properties of non-internal classes must use `private` instead of `@internal`.
 - `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, and members on `Context` and `Events`) must carry JSDoc prose, `@see` or `@deprecated` (on the first public overload for overloaded declarations). Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, and constructors.
 - `invalid-tag-position`: modifier tags (`@experimental`, `@internal`) must not carry trailing text; place summary prose before the tag.

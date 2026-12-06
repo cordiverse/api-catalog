@@ -339,18 +339,26 @@ class Extractor {
     return Object.keys(meta).length ? meta : undefined
   }
 
-  private isOverrideMember(classDecl: ts.ClassDeclaration, decl: Declaration, memberName: string, isStatic: boolean): boolean {
+  private isOverrideMember(classDecl: ts.ClassDeclaration, decl: Declaration, memberName: string | undefined, isStatic: boolean): boolean {
     if (this.hasModifier(decl, this.ts.ModifierFlags.Override)) return true
     if (!classDecl.heritageClauses?.length) return false
+    const declName = (decl as ts.ClassElement | ts.TypeElement).name
+    const computedKey = declName && this.ts.isComputedPropertyName(declName)
+      ? (this.checker.getTypeAtLocation(declName.expression) as ts.UniqueESSymbolType).escapedName
+      : undefined
+    if (!memberName && !computedKey) return false
+    const matches = (type: ts.Type) => {
+      if (memberName && type.getProperty(memberName)) return true
+      if (computedKey && type.getProperties().some(prop => prop.escapedName === computedKey)) return true
+      return false
+    }
     for (const clause of classDecl.heritageClauses) {
       for (const expr of clause.types) {
         if (isStatic) {
           if (clause.token !== this.ts.SyntaxKind.ExtendsKeyword) continue
-          const ctorType = this.checker.getTypeAtLocation(expr.expression)
-          if (ctorType.getProperty(memberName)) return true
+          if (matches(this.checker.getTypeAtLocation(expr.expression))) return true
         } else {
-          const baseType = this.checker.getTypeAtLocation(expr)
-          if (baseType.getProperty(memberName)) return true
+          if (matches(this.checker.getTypeAtLocation(expr))) return true
         }
       }
     }
@@ -675,9 +683,9 @@ class Extractor {
 
     const isEvent = ownerName === 'Events' && (kind === 'method' || kind === 'property') && stability !== 'internal'
     const isClassMember = publicDecls.some(decl => decl.parent && (ts.isClassDeclaration(decl.parent) || ts.isConstructorDeclaration(decl.parent)))
-    const isRuntimeSurface = isClassMember || ownerName === 'Context' || ownerName === 'Events'
+    const isRuntimeSurface = !!classDecl || ownerName === 'Context' || ownerName === 'Events'
     const rawName = this.getRawMemberName(primary as ts.ClassElement | ts.TypeElement)
-    const isOverride = !!(classDecl && isClassMember && rawName && this.isOverrideMember(classDecl, primary, rawName, isStatic))
+    const isOverride = !!(classDecl && this.isOverrideMember(classDecl, primary, rawName, isStatic))
     const isProtocol = publicDecls.every(decl => this.isProtocolMember(decl, name))
     const docRequired = stability !== 'internal'
       && isRuntimeSurface

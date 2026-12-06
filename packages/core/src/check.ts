@@ -41,8 +41,8 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     issues.push({ rule, id: entry.id, file: entry.file, line: entry.line, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
   }
 
-  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'internal') {
-    add('missing-internal', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal.`)
+  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'internal' && entry.stability !== 'deprecated' && entry.tag !== 'experimental') {
+    add('missing-internal', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
   }
 
   const jsdoc = entry.jsdoc
@@ -93,7 +93,7 @@ function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
 /**
  * Check a catalog against the API annotation and export rules:
  *
- * - `missing-internal`: underscore-prefixed classes, functions, methods and properties must be private/unexported or tagged with `@internal`.
+ * - `missing-internal`: underscore-prefixed classes, functions, methods and properties must be private/unexported, tagged with `@internal` or `@deprecated`, or tagged directly with `@experimental`.
  * - `no-internal-member`: class members on non-internal classes must use `private` instead of `@internal`.
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
  * - `invalid-tag-position`: `@experimental` and `@internal` modifier tags must not carry trailing text.
