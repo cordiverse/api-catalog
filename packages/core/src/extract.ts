@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiKind, type Catalog, type JsDocMeta, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiKind, type Catalog, type JsDocMeta, type PrivateAccess, SCHEMA_VERSION, type Stability } from './types.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
 /** Options of {@link extract}. */
@@ -702,6 +702,64 @@ class Extractor {
 
     return [...missing].sort()
   }
+
+  findPrivateAccesses(packages: WorkspacePackage[]): PrivateAccess[] {
+    const { ts } = this
+    const sorted = [...packages].sort((a, b) => b.dir.length - a.dir.length)
+    const findPackage = (fileName: string) => {
+      for (const pkg of sorted) {
+        if (this.isInPackageFile(fileName, pkg)) return pkg
+      }
+    }
+
+    const result: PrivateAccess[] = []
+    for (const sourceFile of this.program.getSourceFiles()) {
+      if (sourceFile.isDeclarationFile) continue
+      const sourcePkg = findPackage(sourceFile.fileName)
+      if (!sourcePkg) continue
+
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isElementAccessExpression(node)
+          && (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
+        ) {
+          const propName = node.argumentExpression.text
+          const objType = this.checker.getTypeAtLocation(node.expression)
+          const types = objType.isUnion() ? objType.types : [objType]
+          for (const type of types) {
+            const prop = type.getProperty(propName)
+            const decl = prop?.declarations?.find(d => this.hasModifier(d, ts.ModifierFlags.Private))
+            if (!decl) continue
+            const targetPkg = findPackage(decl.getSourceFile().fileName)
+            if (!targetPkg || targetPkg === sourcePkg) continue
+            let target = `${targetPkg.name}:${propName}`
+            if (ts.isClassDeclaration(decl.parent) && decl.parent.name) {
+              const sep = this.hasModifier(decl, ts.ModifierFlags.Static) ? '.' : '#'
+              target = `${targetPkg.name}:${decl.parent.name.text}${sep}${propName}`
+            } else if (ts.isConstructorDeclaration(decl.parent) && ts.isClassDeclaration(decl.parent.parent) && decl.parent.parent.name) {
+              target = `${targetPkg.name}:${decl.parent.parent.name.text}#${propName}`
+            }
+            result.push({
+              target,
+              sourcePackage: sourcePkg.name,
+              targetPackage: targetPkg.name,
+              ...this.location(node),
+            })
+            break
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sourceFile)
+    }
+
+    return result.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.target.localeCompare(b.target))
+  }
+
+  private isInPackageFile(fileName: string, pkg: WorkspacePackage): boolean {
+    const rel = relative(pkg.dir, resolve(fileName))
+    return !!rel && !rel.startsWith('..') && !rel.startsWith(`node_modules${sep}`) && rel !== 'node_modules'
+  }
 }
 
 function getCompilerOptions(typescript: TypeScript, root: string, packages: WorkspacePackage[]): ts.CompilerOptions {
@@ -734,9 +792,26 @@ function getCompilerOptions(typescript: TypeScript, root: string, packages: Work
 export function extract(options: ExtractOptions): Catalog {
   const root = resolve(options.root)
   const typescript = options.typescript ?? loadTypeScript(root)
-  const packages = getWorkspacePackages(typescript, root)
-  const rootNames = packages.flatMap(pkg => pkg.entries.map(entry => entry.file))
-  const program = typescript.createProgram(rootNames, getCompilerOptions(typescript, root, packages))
-  const entries = new Extractor(typescript, root, program).run(packages)
-  return { schemaVersion: SCHEMA_VERSION, typescript: typescript.version, entries }
+  const allPackages = getWorkspacePackages(typescript, root, { includePrivate: true })
+  const publicPackages = allPackages.filter(pkg => !pkg.private)
+  const publicRootNames = publicPackages.flatMap(pkg => pkg.entries.map(entry => entry.file))
+  const publicProgram = typescript.createProgram(publicRootNames, getCompilerOptions(typescript, root, publicPackages))
+  const entries = new Extractor(typescript, root, publicProgram).run(publicPackages)
+
+  const hasPrivate = allPackages.length > publicPackages.length
+  const fullProgram = hasPrivate
+    ? typescript.createProgram(
+      allPackages.flatMap(pkg => pkg.entries.map(entry => entry.file)),
+      getCompilerOptions(typescript, root, allPackages),
+      undefined,
+      publicProgram,
+    )
+    : publicProgram
+  const privateAccesses = new Extractor(typescript, root, fullProgram).findPrivateAccesses(allPackages)
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    typescript: typescript.version,
+    entries,
+    ...(privateAccesses.length ? { privateAccesses } : {}),
+  }
 }

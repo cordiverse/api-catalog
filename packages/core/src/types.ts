@@ -81,6 +81,20 @@ export interface ApiEntry {
   forgottenExports?: string[]
 }
 
+/** A cross-package bracket access to a `private` member declared in another workspace package. */
+export interface PrivateAccess {
+  /** The target member identifier, such as `cordis:ReflectService#store`. */
+  target: string
+  /** The workspace package performing the access. */
+  sourcePackage: string
+  /** The workspace package declaring the private member. */
+  targetPackage: string
+  /** The source file performing the access, relative to the workspace root. */
+  file: string
+  /** The 1-based line of the access. */
+  line: number
+}
+
 /** The API entries of a workspace. */
 export interface Catalog {
   /** The version of the catalog format. */
@@ -89,4 +103,6 @@ export interface Catalog {
   typescript: string
   /** The entries, sorted by identifier. */
   entries: ApiEntry[]
+  /** Cross-package bracket accesses to `private` members, sorted by location. */
+  privateAccesses?: PrivateAccess[]
 }

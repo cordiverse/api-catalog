@@ -1,4 +1,4 @@
-import type { ApiEntry, ApiKind, Catalog, EventMode } from './types.ts'
+import type { ApiEntry, ApiKind, Catalog, EventMode, PrivateAccess } from './types.ts'
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
@@ -9,13 +9,20 @@ export type CheckRule =
   | 'jsdoc-param-type'
   | 'event-mode'
   | 'forgotten-export'
+  | 'cross-package-private'
 
 /** A violation found by {@link check}. */
 export interface CheckIssue {
   /** The rule that was violated. */
   rule: CheckRule
-  /** The entry that violates the rule. */
-  entry: ApiEntry
+  /** The identifier of the API entry or target member involved in the violation. */
+  id: string
+  /** The file where the violation occurs, relative to the workspace root. */
+  file: string
+  /** The 1-based line where the violation occurs. */
+  line: number
+  /** The entry that violates the rule, when the issue belongs to a catalog entry. */
+  entry?: ApiEntry
   /** A human-readable description of the violation. */
   message: string
 }
@@ -31,7 +38,7 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
   if (entry.inherited) return []
   const issues: RawIssue[] = []
   const add = (rule: CheckRule, message: string, detail = '') => {
-    issues.push({ rule, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
+    issues.push({ rule, id: entry.id, file: entry.file, line: entry.line, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
   }
 
   if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'internal') {
@@ -72,6 +79,17 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
   return issues
 }
 
+function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
+  return {
+    rule: 'cross-package-private',
+    id: access.target,
+    file: access.file,
+    line: access.line,
+    message: `cross-package access to private member ${access.target} from ${access.sourcePackage}.`,
+    key: `${access.file}\0cross-package-private\0${access.target}`,
+  }
+}
+
 /**
  * Check a catalog against the API annotation and export rules:
  *
@@ -82,9 +100,10 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
  * - `jsdoc-param-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
  * - `event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported.
+ * - `cross-package-private`: workspace packages must not access `private` members of another workspace package via bracket notation.
  *
  * When a base catalog is given, an issue is exempt if the base catalog reports
- * the same issue for the same entry.
+ * the same issue for the same entry or file/target.
  */
 export function check(head: Catalog, base?: Catalog): CheckIssue[] {
   const baseKeys = new Set<string>()
@@ -92,13 +111,21 @@ export function check(head: Catalog, base?: Catalog): CheckIssue[] {
     for (const entry of base.entries) {
       for (const issue of getEntryIssues(entry)) baseKeys.add(issue.key)
     }
+    for (const access of base.privateAccesses ?? []) {
+      baseKeys.add(getPrivateAccessIssue(access).key)
+    }
   }
   const issues: CheckIssue[] = []
   for (const entry of head.entries) {
-    for (const { key, rule, message } of getEntryIssues(entry)) {
+    for (const { key, ...issue } of getEntryIssues(entry)) {
       if (baseKeys.has(key)) continue
-      issues.push({ rule, entry, message })
+      issues.push(issue)
     }
+  }
+  for (const access of head.privateAccesses ?? []) {
+    const { key, ...issue } = getPrivateAccessIssue(access)
+    if (baseKeys.has(key)) continue
+    issues.push(issue)
   }
   return issues
 }

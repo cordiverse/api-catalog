@@ -118,7 +118,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:B#_experimental', 'missing-internal'],
       ['foo:B#_internal', 'no-internal-member'],
       ['foo:B#_param', 'missing-internal'],
@@ -156,7 +156,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:PublicClass#badMethod', 'no-internal-member'],
       ['foo:PublicClass.badStatic', 'no-internal-member'],
     ])
@@ -186,7 +186,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule])).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule])).toEqual([
       ['foo:ExperimentalClass#_notInternal', 'missing-internal'],
     ])
   })
@@ -220,7 +220,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head, base).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+    expect(check(head, base).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:A#_added', 'missing-internal'],
       ['foo:A#_untagged', 'missing-internal'],
     ])
@@ -266,7 +266,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:Base#abstractMethod', 'missing-jsdoc'],
       ['foo:Child#ownMethod', 'missing-jsdoc'],
       ['foo:Child#paramProp', 'missing-jsdoc'],
@@ -330,7 +330,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule]).sort()).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:Events#"bad/missing"', 'event-mode'],
       ['foo:Events#"bad/next"', 'event-mode'],
       ['foo:Events#"bad/value"', 'event-mode'],
@@ -358,8 +358,74 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.entry.id, issue.rule, issue.message])).toEqual([
+    expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
       ['foo:exposed', 'forgotten-export', 'function foo:exposed references unexported symbol "Hidden".'],
+    ])
+  })
+
+  it('reports cross-package bracket access to private members while allowing same-package access', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** Service class. */
+          export class Store {
+            private secret = 1
+            private static token = 'x'
+            constructor(private owner: string) {}
+          }
+          /** Same-package friend. */
+          export function samePkg(s: Store) {
+            return [s['secret'], Store['token'], s['owner']]
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { Store } from 'foo'
+          /** Existing violation. */
+          export function readOld(s: Store) {
+            return s['secret']
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** Service class. */
+          export class Store {
+            private secret = 1
+            private static token = 'x'
+            constructor(private owner: string) {}
+          }
+          /** Same-package friend. */
+          export function samePkg(s: Store) {
+            return [s['secret'], Store['token'], s['owner']]
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { Store } from 'foo'
+          /** Existing violation shifted down. */
+          export function readOld(s: Store) {
+            return s['secret']
+          }
+          /** New violations. */
+          export function readNew(s: Store) {
+            return [Store['token'], s['owner']]
+          }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.id, issue.rule, issue.file])).toEqual([
+      ['foo:Store#secret', 'cross-package-private', 'packages/bar/src/index.ts'],
+      ['foo:Store.token', 'cross-package-private', 'packages/bar/src/index.ts'],
+      ['foo:Store#owner', 'cross-package-private', 'packages/bar/src/index.ts'],
+    ])
+    expect(check(head, base).map(issue => [issue.id, issue.rule])).toEqual([
+      ['foo:Store.token', 'cross-package-private'],
+      ['foo:Store#owner', 'cross-package-private'],
     ])
   })
 })

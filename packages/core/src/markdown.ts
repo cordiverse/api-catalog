@@ -48,10 +48,10 @@ function code(text: string) {
   return `${fence}${cell(text)}${fence}`
 }
 
-function link(entry: ApiEntry, options: RenderOptions, commit?: string) {
-  const label = `${entry.file}:${entry.line}`
+function link(location: { file: string; line: number }, options: RenderOptions, commit?: string) {
+  const label = `${location.file}:${location.line}`
   if (!options.repository || !commit) return code(label)
-  return `[${label}](${options.repository}/blob/${commit}/${entry.file}#L${entry.line})`
+  return `[${label}](${options.repository}/blob/${commit}/${location.file}#L${location.line})`
 }
 
 function block(lang: string, text: string) {
@@ -282,8 +282,8 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   }
   if (issues.length) {
     lines.push('## API Check Issues', '', '| API | Location | Rule | Message |', '| --- | --- | --- | --- |')
-    for (const { entry, rule, message } of issues) {
-      lines.push(`| ${code(entry.id)} | ${link(entry, options, headCommit)} | ${code(rule)} | ${cell(message)} |`)
+    for (const issue of issues) {
+      lines.push(`| ${code(issue.id)} | ${link(issue, options, headCommit)} | ${code(issue.rule)} | ${cell(issue.message)} |`)
     }
     lines.push('')
   }

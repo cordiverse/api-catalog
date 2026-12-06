@@ -132,12 +132,12 @@ function readEvent(): any {
 
 /** Report issues to the console, as GitHub annotations within GitHub Actions. */
 function reportIssues(issues: CheckIssue[], prefix = '') {
-  for (const { entry, rule, message } of issues) {
-    const file = prefix ? `${prefix}/${entry.file}` : entry.file
+  for (const { file: issueFile, line, rule, message } of issues) {
+    const file = prefix ? `${prefix}/${issueFile}` : issueFile
     if (process.env.GITHUB_ACTIONS) {
-      console.log(`::error file=${file},line=${entry.line},title=api-catalog (${rule})::${message}`)
+      console.log(`::error file=${file},line=${line},title=api-catalog (${rule})::${message}`)
     } else {
-      console.error(`${file}:${entry.line}  [${rule}] ${message}`)
+      console.error(`${file}:${line}  [${rule}] ${message}`)
     }
   }
 }

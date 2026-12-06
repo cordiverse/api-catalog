@@ -132,6 +132,7 @@ Checks run on non-inherited entries:
 - `jsdoc-param-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
 - `event-mode`: every non-internal event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be exported (at least via `export type`) from that package.
+- `cross-package-private`: workspace packages must not access `private` members of classes declared in another workspace package via bracket notation (`obj['prop']`).
 
 Given a base catalog, an issue is exempt if the base catalog reports the same issue for the same entry.
 

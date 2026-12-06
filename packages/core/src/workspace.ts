@@ -23,14 +23,22 @@ export interface EntryPoint {
   file: string
 }
 
-/** A non-private package of a workspace. */
+/** A package of a workspace. */
 export interface WorkspacePackage {
   /** The package name. */
   name: string
   /** The absolute path of the package directory. */
   dir: string
+  /** Whether the package is marked `"private": true` in its manifest. */
+  private?: boolean
   /** The entry points declared by the package manifest. */
   entries: EntryPoint[]
+}
+
+/** Options of {@link getWorkspacePackages}. */
+export interface WorkspaceOptions {
+  /** Include packages marked `"private": true`. Defaults to `false`. */
+  includePrivate?: boolean
 }
 
 /** Options of the `api-catalog` field in the root package manifest. */
@@ -110,8 +118,8 @@ function toSourceFile(typescript: TypeScript, dir: string, target: string) {
   }
 }
 
-/** Find the non-private packages of a workspace and their entry points. */
-export function getWorkspacePackages(typescript: TypeScript, root: string): WorkspacePackage[] {
+/** Find the packages of a workspace and their entry points. */
+export function getWorkspacePackages(typescript: TypeScript, root: string, options: WorkspaceOptions = {}): WorkspacePackage[] {
   const manifest = readJson(join(root, 'package.json'))
   const patterns = getWorkspacePatterns(manifest)
   const dirs = patterns.length
@@ -120,7 +128,8 @@ export function getWorkspacePackages(typescript: TypeScript, root: string): Work
   const packages: WorkspacePackage[] = []
   for (const dir of [...new Set(dirs)].sort()) {
     const manifest = readJson(join(dir, 'package.json'))
-    if (manifest.private || !manifest.name) continue
+    if (!manifest.name) continue
+    if (manifest.private && !options.includePrivate) continue
     const entries: EntryPoint[] = []
     for (const [subpath, target] of getExportTargets(manifest)) {
       const file = toSourceFile(typescript, dir, target)
@@ -128,7 +137,7 @@ export function getWorkspacePackages(typescript: TypeScript, root: string): Work
       const module = subpath === '.' ? manifest.name : manifest.name + subpath.slice(1)
       entries.push({ module, file })
     }
-    packages.push({ name: manifest.name, dir, entries })
+    packages.push({ name: manifest.name, dir, ...(manifest.private ? { private: true } : {}), entries })
   }
   return packages
 }
