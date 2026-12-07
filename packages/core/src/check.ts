@@ -1,4 +1,4 @@
-import type { ApiEntry, ApiKind, Catalog, DeprecatedUsage, EventMode, PrivateAccess } from './types.ts'
+import type { ApiEntry, ApiKind, Catalog, DeprecatedUsage, EventMode, InternalAccess } from './types.ts'
 
 /** A check rule that can be targeted by `// api-catalog:` directives. */
 export type SuppressibleCheckRule =
@@ -6,9 +6,12 @@ export type SuppressibleCheckRule =
   | 'missing-jsdoc'
   | 'invalid-tag-position'
   | 'redundant-jsdoc-type'
+  | 'invalid-param-tag'
+  | 'redundant-stability-tag'
   | 'invalid-event-mode'
   | 'forgotten-export'
-  | 'cross-package-private'
+  | 'undeclared-type-dependency'
+  | 'cross-package-internal'
   | 'mutable-array-param'
   | 'deprecated-usage'
   | 'redundant-public'
@@ -42,9 +45,12 @@ const SUPPRESSIBLE_RULES = new Set<string>([
   'missing-jsdoc',
   'invalid-tag-position',
   'redundant-jsdoc-type',
+  'invalid-param-tag',
+  'redundant-stability-tag',
   'invalid-event-mode',
   'forgotten-export',
-  'cross-package-private',
+  'undeclared-type-dependency',
+  'cross-package-internal',
   'mutable-array-param',
   'deprecated-usage',
   'redundant-public',
@@ -80,6 +86,22 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     for (const tag of jsdoc.typedTags ?? []) {
       add('redundant-jsdoc-type', `${entry.kind} ${entry.id} includes a JSDoc type annotation in ${tag}; omit types in JSDoc tags.`, tag)
     }
+    for (const item of jsdoc.invalidParamTags ?? []) {
+      const msg = item.reason === 'non-callable'
+        ? `${entry.kind} ${entry.id} has @param "${item.name}" on a non-callable declaration.`
+        : item.reason === 'param-property'
+          ? `${entry.kind} ${entry.id} repeats parameter property "${item.name}" in constructor @param; document it on the parameter property instead.`
+          : `${entry.kind} ${entry.id} documents unknown parameter "${item.name}" in @param.`
+      add('invalid-param-tag', msg, `${item.reason}:${item.name}`)
+    }
+    for (const item of jsdoc.redundantStabilityTags ?? []) {
+      const msg = item.reason === 'inherited'
+        ? `${entry.kind} ${entry.id} repeats @${item.tag} which is already inherited from its container.`
+        : item.reason === 'duplicate'
+          ? `${entry.kind} ${entry.id} specifies @${item.tag} more than once.`
+          : `${entry.kind} ${entry.id} has @${item.tag} shadowed by a higher-precedence stability tag.`
+      add('redundant-stability-tag', msg, `${item.reason}:${item.tag}`)
+    }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventMode) {
         add('invalid-event-mode', `event ${entry.id} is missing an @mode tag (emit, parallel, serial, bail or waterfall).`)
@@ -97,6 +119,10 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     add('forgotten-export', `${entry.kind} ${entry.id} references unexported symbol "${name}".`, name)
   }
 
+  for (const dep of entry.undeclaredTypeDependencies ?? []) {
+    add('undeclared-type-dependency', `${entry.kind} ${entry.id} references type from undeclared dependency "${dep}".`, dep)
+  }
+
   for (const param of entry.mutableArrayParams ?? []) {
     add('mutable-array-param', `${entry.kind} ${entry.id} has mutable array parameter "${param}"; use a readonly array type instead.`, param)
   }
@@ -108,14 +134,15 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
   return issues
 }
 
-function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
+function getInternalAccessIssue(access: InternalAccess): RawIssue {
+  const kindLabel = access.kind === 'private' ? 'private member' : '@internal API'
   return {
-    rule: 'cross-package-private',
+    rule: 'cross-package-internal',
     id: access.target,
     file: access.file,
     line: access.line,
-    message: `cross-package access to private member ${access.target} from ${access.sourcePackage}.`,
-    key: `${access.file}\0cross-package-private\0${access.target}`,
+    message: `cross-package access to ${kindLabel} ${access.target} from ${access.sourcePackage}.`,
+    key: `${access.file}\0cross-package-internal\0${access.target}`,
   }
 }
 
@@ -140,8 +167,8 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
     }
     raw.push(...getEntryIssues(entry))
   }
-  for (const access of catalog.privateAccesses ?? []) {
-    raw.push(getPrivateAccessIssue(access))
+  for (const access of catalog.internalAccesses ?? []) {
+    raw.push(getInternalAccessIssue(access))
   }
   for (const usage of catalog.deprecatedUsages ?? []) {
     raw.push(getDeprecatedUsageIssue(usage))
@@ -231,11 +258,14 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
  * - `invalid-tag-position`: `@experimental` and `@internal` modifier tags must not carry trailing text.
  * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
+ * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties.
+ * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated, shadowed on the same declaration, or redundantly repeated from a container.
  * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
- * - `forgotten-export`: same-package symbols referenced by public signatures must be exported.
- * - `cross-package-private`: workspace packages must not access `private` members of another workspace package via bracket notation.
- * - `mutable-array-param`: callables must use readonly array types rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters unless mutated directly in the implementation body.
- * - `deprecated-usage`: non-deprecated workspace source code must not access workspace `@deprecated` APIs.
+ * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
+ * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.
+ * - `cross-package-internal`: workspace packages must not access `private` members or `@internal` APIs declared in another workspace package.
+ * - `mutable-array-param`: callables must use readonly array types rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters unless mutated, assigned to a mutable array target, or passed to a mutable array parameter.
+ * - `deprecated-usage`: non-deprecated workspace source code must not access `@deprecated` APIs declared in another workspace package.
  * - `redundant-public`: class members (and constructor parameter properties that already carry `readonly` or `override`) must omit the redundant `public` modifier.
  * - `invalid-directive`: `// api-catalog:` directive comments must have valid syntax, known rule names and a following code line.
  * - `unfulfilled-expect`: `// api-catalog: expect(...)` directives must match an issue of each listed rule on the targeted code line.

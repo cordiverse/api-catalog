@@ -31,6 +31,8 @@ export interface WorkspacePackage {
   dir: string
   /** Whether the package is marked `"private": true` in its manifest. */
   private?: boolean
+  /** Package names declared in `dependencies`, `peerDependencies` and `optionalDependencies`. */
+  dependencies?: string[]
   /** The entry points declared by the package manifest. */
   entries: EntryPoint[]
 }
@@ -137,7 +139,19 @@ export function getWorkspacePackages(typescript: TypeScript, root: string, optio
       const module = subpath === '.' ? manifest.name : manifest.name + subpath.slice(1)
       entries.push({ module, file })
     }
-    packages.push({ name: manifest.name, dir, ...(manifest.private ? { private: true } : {}), entries })
+    const deps = new Set<string>([
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+      ...Object.keys(manifest.optionalDependencies ?? {}),
+    ])
+    const dependencies = [...deps].sort()
+    packages.push({
+      name: manifest.name,
+      dir,
+      ...(manifest.private ? { private: true } : {}),
+      ...(dependencies.length ? { dependencies } : {}),
+      entries,
+    })
   }
   return packages
 }

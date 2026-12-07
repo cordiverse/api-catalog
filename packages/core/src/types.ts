@@ -31,6 +31,22 @@ export type ApiKind =
   | 'property'
   | 'signature'
 
+/** An invalid `@param` tag found on an entry's JSDoc. */
+export interface InvalidParamTag {
+  /** The parameter name written in `@param`. */
+  name: string
+  /** Why the `@param` tag is invalid. */
+  reason: 'unknown' | 'non-callable' | 'param-property'
+}
+
+/** A redundant stability tag found on an entry's JSDoc. */
+export interface RedundantStabilityTag {
+  /** The redundant stability tag name. */
+  tag: Exclude<Stability, 'stable'>
+  /** Why the stability tag is redundant. */
+  reason: 'inherited' | 'duplicate' | 'shadowed'
+}
+
 /** JSDoc metadata extracted from an entry's declarations for rule checking. */
 export interface JsDocMeta {
   /** Whether the entry is in the mandatory JSDoc scope. */
@@ -41,6 +57,10 @@ export interface JsDocMeta {
   invalidModifierTags?: string[]
   /** `@param` or `@returns` tags that include a JSDoc `{type}` annotation. */
   typedTags?: string[]
+  /** Invalid `@param` tags (unknown parameter, non-callable declaration, or repeated constructor parameter property). */
+  invalidParamTags?: InvalidParamTag[]
+  /** Redundant stability tags (inherited from container, duplicated, or shadowed by a higher-precedence tag). */
+  redundantStabilityTags?: RedundantStabilityTag[]
   /** Whether the entry is an event declaration on an `Events` interface. */
   isEvent?: boolean
   /** The raw `@mode` tag value on an event declaration, if any. */
@@ -83,21 +103,25 @@ export interface ApiEntry {
   defaultOnly?: boolean
   /** JSDoc metadata used by {@link check}. */
   jsdoc?: JsDocMeta
-  /** Unexported same-package symbols referenced by this entry's public signature. */
+  /** Unexported or `@internal` same-package symbols referenced by this entry's public signature. */
   forgottenExports?: string[]
+  /** External or workspace packages referenced by this entry's public signature without being declared in `dependencies`, `peerDependencies`, or `optionalDependencies`. */
+  undeclaredTypeDependencies?: string[]
   /** Top-level parameters with mutable array types (`T[]` or `Array<T>`). */
   mutableArrayParams?: string[]
   /** Whether this class member carries a redundant `public` modifier. */
   redundantPublic?: boolean
 }
 
-/** A cross-package bracket access to a `private` member declared in another workspace package. */
-export interface PrivateAccess {
-  /** The target member identifier, such as `cordis:ReflectService#store`. */
+/** A cross-package access to a `private` member or `@internal` API declared in another workspace package. */
+export interface InternalAccess {
+  /** Whether the target is a `private` member or an `@internal` API. */
+  kind: 'private' | 'internal'
+  /** The target API identifier, such as `cordis:ReflectService#store`. */
   target: string
   /** The workspace package performing the access. */
   sourcePackage: string
-  /** The workspace package declaring the private member. */
+  /** The workspace package declaring the target. */
   targetPackage: string
   /** The source file performing the access, relative to the workspace root. */
   file: string
@@ -105,7 +129,7 @@ export interface PrivateAccess {
   line: number
 }
 
-/** A usage of a workspace-declared `@deprecated` API in non-deprecated workspace source code. */
+/** A cross-package usage of a workspace-declared `@deprecated` API in non-deprecated source code. */
 export interface DeprecatedUsage {
   /** The identifier of the deprecated API, such as `cordis:Fiber#await`. */
   target: string
@@ -141,8 +165,8 @@ export interface Catalog {
   typescript: string
   /** The entries, sorted by identifier. */
   entries: ApiEntry[]
-  /** Cross-package bracket accesses to `private` members, sorted by location. */
-  privateAccesses?: PrivateAccess[]
+  /** Cross-package accesses to `private` members or `@internal` APIs, sorted by location. */
+  internalAccesses?: InternalAccess[]
   /** Usages of workspace `@deprecated` APIs in non-deprecated source code, sorted by location. */
   deprecatedUsages?: DeprecatedUsage[]
   /** `// api-catalog:` directive comments found in workspace source files, sorted by location. */

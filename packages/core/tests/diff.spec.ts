@@ -146,7 +146,6 @@ describe('check', () => {
            * @internal
            */
           export class InternalClass {
-            /** @internal */
             _okInternalClass(): void {}
           }
           /** Public class. */
@@ -194,7 +193,7 @@ describe('check', () => {
         `,
       },
     })
-    expect(check(head).map(issue => [issue.id, issue.rule])).toEqual([
+    expect(check(head).filter(issue => issue.rule === 'exposed-underscore').map(issue => [issue.id, issue.rule])).toEqual([
       ['foo:ExperimentalClass#_notInternal', 'exposed-underscore'],
     ])
   })
@@ -453,13 +452,13 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule, issue.file])).toEqual([
-      ['foo:Store#secret', 'cross-package-private', 'packages/bar/src/index.ts'],
-      ['foo:Store.token', 'cross-package-private', 'packages/bar/src/index.ts'],
-      ['foo:Store#owner', 'cross-package-private', 'packages/bar/src/index.ts'],
+      ['foo:Store#secret', 'cross-package-internal', 'packages/bar/src/index.ts'],
+      ['foo:Store.token', 'cross-package-internal', 'packages/bar/src/index.ts'],
+      ['foo:Store#owner', 'cross-package-internal', 'packages/bar/src/index.ts'],
     ])
     expect(check(head, base).map(issue => [issue.id, issue.rule])).toEqual([
-      ['foo:Store.token', 'cross-package-private'],
-      ['foo:Store#owner', 'cross-package-private'],
+      ['foo:Store.token', 'cross-package-internal'],
+      ['foo:Store#owner', 'cross-package-internal'],
     ])
   })
 
@@ -535,6 +534,27 @@ describe('check', () => {
           export function okOverloadMutated(items: number[]): void
           export function okOverloadMutated(items: (string | number)[]) {
             items.splice(0, 1)
+          }
+          /** Parameters passed to mutable array parameters or assigned/returned as mutable arrays are exempt. */
+          function consumeMutable(arr: string[]): void { arr.push('x') }
+          /** Forwarding to mutable callee is exempt. */
+          export function okForward(items: string[]): void {
+            consumeMutable(items)
+          }
+          /** Assigning to mutable target or returning mutable array is exempt. */
+          export function okAssignAndReturn(a: string[], b: string[]): string[] {
+            let target: string[] = []
+            target = a
+            void target
+            return b
+          }
+          /** Constructor parameter property mutated by a class method is exempt. */
+          export class MutatingQueue {
+            constructor(private input: string[]) {}
+            /** Shift next item. */
+            next(): string | undefined {
+              return this.input.shift()
+            }
           }
           /** Readonly forms and non-top-level arrays are allowed. */
           export function ok(
@@ -667,16 +687,12 @@ describe('check', () => {
     ])
   })
 
-  it('reports non-deprecated workspace usages of workspace @deprecated APIs and exempts deprecated scopes', () => {
+  it('reports cross-package usages of workspace @deprecated APIs while exempting same-package and deprecated scopes', () => {
     const base = catalog({
       foo: {
         'index.ts': `
           /** @deprecated Use newFn. */
           export function oldFn(): number { return 1 }
-          /** Existing caller. */
-          export function existingCaller(): number {
-            return oldFn()
-          }
         `,
       },
       bar: {
@@ -734,10 +750,19 @@ describe('check', () => {
             /** @deprecated */
             legacy(x: string): void
             legacy(x: any) {
-              // Inside deprecated method implementation: exempt.
-              oldFn()
+              void x
             }
           }
+          /** Same-package usages are exempt. */
+          export function samePkgCaller(): number {
+            return oldFn()
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { LegacyCtor, mixed, Mode, OldClass, oldFn, type OldNs, oldVal, type Opts, Service, type TypeOpts } from 'foo'
+          export { oldFn } from 'foo'
           /**
            * Wrapper still deprecated: exempt.
            * @deprecated
@@ -756,12 +781,14 @@ describe('check', () => {
             void Mode.Active
             void opts
           }
-          /** Existing caller shifted down. */
-          export function existingCaller(): number {
+          /** Existing cross-package caller shifted down. */
+          export function existingCross(): number {
             return oldFn()
           }
-          /** New same-package usages. */
-          export function badSamePkg(opts: Opts, topts: TypeOpts, item: OldNs.Item): void {
+          /** New cross-package usages. */
+          export function badCross(svc: Service, opts: Opts, topts: TypeOpts, item: OldNs.Item): void {
+            svc.legacy('a')
+            svc['legacy']('b')
             void new OldClass()
             void new LegacyCtor()
             OldClass.helper()
@@ -774,63 +801,51 @@ describe('check', () => {
           }
         `,
       },
-      bar: {
-        'index.ts': `
-          import { oldFn, Service } from 'foo'
-          export { oldFn } from 'foo'
-          /** Existing cross-package caller shifted down. */
-          export function existingCross(): number {
-            return oldFn()
-          }
-          /** New cross-package usage. */
-          export function badCross(svc: Service): void {
-            svc.legacy('a')
-            svc['legacy']('b')
-          }
-        `,
-      },
     })
     expect(check(head).filter(issue => issue.rule === 'deprecated-usage').map(issue => [issue.file, issue.id]).sort()).toEqual([
+      ['packages/bar/src/index.ts', 'foo:LegacyCtor#constructor'],
+      ['packages/bar/src/index.ts', 'foo:Mode.Legacy'],
+      ['packages/bar/src/index.ts', 'foo:OldClass'],
+      ['packages/bar/src/index.ts', 'foo:OldClass.helper'],
+      ['packages/bar/src/index.ts', 'foo:OldNs.Item'],
+      ['packages/bar/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/bar/src/index.ts', 'foo:Opts#legacy'],
       ['packages/bar/src/index.ts', 'foo:Service#legacy'],
       ['packages/bar/src/index.ts', 'foo:Service#legacy'],
+      ['packages/bar/src/index.ts', 'foo:TypeOpts#oldFlag'],
+      ['packages/bar/src/index.ts', 'foo:mixed'],
       ['packages/bar/src/index.ts', 'foo:oldFn'],
-      ['packages/foo/src/index.ts', 'foo:LegacyCtor#constructor'],
-      ['packages/foo/src/index.ts', 'foo:Mode.Legacy'],
-      ['packages/foo/src/index.ts', 'foo:OldClass'],
-      ['packages/foo/src/index.ts', 'foo:OldClass.helper'],
-      ['packages/foo/src/index.ts', 'foo:OldNs.Item'],
-      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
-      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
-      ['packages/foo/src/index.ts', 'foo:TypeOpts#oldFlag'],
-      ['packages/foo/src/index.ts', 'foo:mixed'],
-      ['packages/foo/src/index.ts', 'foo:oldFn'],
-      ['packages/foo/src/index.ts', 'foo:oldVal'],
+      ['packages/bar/src/index.ts', 'foo:oldVal'],
     ])
     expect(check(head, base).filter(issue => issue.rule === 'deprecated-usage').map(issue => [issue.file, issue.id]).sort()).toEqual([
+      ['packages/bar/src/index.ts', 'foo:LegacyCtor#constructor'],
+      ['packages/bar/src/index.ts', 'foo:Mode.Legacy'],
+      ['packages/bar/src/index.ts', 'foo:OldClass'],
+      ['packages/bar/src/index.ts', 'foo:OldClass.helper'],
+      ['packages/bar/src/index.ts', 'foo:OldNs.Item'],
+      ['packages/bar/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/bar/src/index.ts', 'foo:Opts#legacy'],
       ['packages/bar/src/index.ts', 'foo:Service#legacy'],
       ['packages/bar/src/index.ts', 'foo:Service#legacy'],
-      ['packages/foo/src/index.ts', 'foo:LegacyCtor#constructor'],
-      ['packages/foo/src/index.ts', 'foo:Mode.Legacy'],
-      ['packages/foo/src/index.ts', 'foo:OldClass'],
-      ['packages/foo/src/index.ts', 'foo:OldClass.helper'],
-      ['packages/foo/src/index.ts', 'foo:OldNs.Item'],
-      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
-      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
-      ['packages/foo/src/index.ts', 'foo:TypeOpts#oldFlag'],
-      ['packages/foo/src/index.ts', 'foo:mixed'],
-      ['packages/foo/src/index.ts', 'foo:oldVal'],
+      ['packages/bar/src/index.ts', 'foo:TypeOpts#oldFlag'],
+      ['packages/bar/src/index.ts', 'foo:mixed'],
+      ['packages/bar/src/index.ts', 'foo:oldVal'],
     ])
   })
 
   it('supports // api-catalog: allow() and expect() directives across comments and blank lines', () => {
     const head = catalog({
-      foo: {
+      dep: {
         'index.ts': `
-          // api-catalog explains its purpose without a colon (ignored)
-          /* // api-catalog: allow(unknown-block-comment) */
-
           /** @deprecated Use newFn. */
           export function oldFn(): number { return 1 }
+        `,
+      },
+      foo: {
+        'index.ts': `
+          import { oldFn } from 'dep'
+          // api-catalog explains its purpose without a colon (ignored)
+          /* // api-catalog: allow(unknown-block-comment) */
 
           // api-catalog: allow(mutable-array-param) -- placed above JSDoc and blank line
 
@@ -888,7 +903,7 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
-      ['foo:badExpect', 'unfulfilled-expect', 'expected rule "mutable-array-param" on line 23 was not triggered.'],
+      ['foo:badExpect', 'unfulfilled-expect', 'expected rule "mutable-array-param" on line 21 was not triggered.'],
       ['api-catalog', 'invalid-directive', 'unknown rule "unknown-rule" in api-catalog directive.'],
       ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "allow()"; expected allow(...) or expect(...).'],
       ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "deny(mutable-array-param)"; expected allow(...) or expect(...).'],
@@ -930,6 +945,303 @@ describe('check', () => {
     expect(check(head, base).map(issue => [issue.id, issue.rule]).sort()).toEqual([
       ['foo:b', 'unfulfilled-expect'],
       ['foo:c', 'mutable-array-param'],
+    ])
+  })
+
+  it('reports cross-package access to @internal APIs while allowing same-package access and re-exports', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** @internal */
+          export function internalFn(): number { return 1 }
+          /** @internal */
+          export interface InternalType { x: number }
+          /** @internal */
+          export const symbols = {
+            token: Symbol('token'),
+          }
+          /** Public service. */
+          export class Service {
+            /** @internal */
+            secretMethod(): void {}
+          }
+          /** Same-package usage is allowed. */
+          export function samePkg(svc: Service): number {
+            svc.secretMethod()
+            void symbols.token
+            return internalFn()
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { internalFn, type InternalType, Service, symbols } from 'foo'
+          export * from 'foo'
+          /** Cross-package usages of @internal APIs. */
+          export function useInternal(svc: Service, arg: InternalType): number {
+            svc.secretMethod()
+            void [arg, symbols.token]
+            return internalFn()
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'cross-package-internal').map(issue => [issue.file, issue.id]).sort()).toEqual([
+      ['packages/bar/src/index.ts', 'foo:InternalType'],
+      ['packages/bar/src/index.ts', 'foo:Service#secretMethod'],
+      ['packages/bar/src/index.ts', 'foo:internalFn'],
+      ['packages/bar/src/index.ts', 'foo:symbols.token'],
+    ])
+  })
+
+  it('treats same-package @internal types referenced in public signatures as forgotten-export', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** @internal */
+          export interface InternalOpt { x: number }
+          export namespace Ns {
+            /** @internal */
+            export interface Hidden { y: number }
+            export interface Visible { z: number }
+          }
+          /** Public API leaking declaration-level internal types. */
+          export function leak(a: InternalOpt, b: Ns.Hidden, c: Ns.Visible): void {
+            void [a, b, c]
+          }
+          /**
+           * Internal API may reference internal types.
+           * @internal
+           */
+          export function okInternal(a: InternalOpt, b: Ns.Hidden): void {
+            void [a, b]
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'forgotten-export').map(issue => [issue.id, issue.message])).toEqual([
+      ['foo:leak', 'function foo:leak references unexported symbol "Hidden".'],
+      ['foo:leak', 'function foo:leak references unexported symbol "InternalOpt".'],
+    ])
+  })
+
+  it('reports undeclared type dependencies for non-private packages', () => {
+    const head = catalog({
+      dep: {
+        'index.ts': `
+          export interface DepType { id: string }
+        `,
+      },
+      undeclared: {
+        'index.ts': `
+          export interface MissingWsType { x: number }
+        `,
+      },
+      app: {
+        'index.ts': `
+          import type { DepType } from 'dep'
+          import type { MissingWsType } from 'undeclared'
+          import type { ExtDeclared } from 'ext-declared'
+          import type { ExtMissing } from 'ext-missing'
+          import type { LibType } from 'typed-lib'
+          /** Declared workspace, peer and external dependencies are allowed. */
+          export function ok(a: DepType, b: ExtDeclared): Promise<string> {
+            void [a, b]
+            return Promise.resolve('')
+          }
+          /** Undeclared workspace, external and @types dependencies are reported. */
+          export function bad(a: MissingWsType, b: ExtMissing, c: LibType): import('ext-inline').InlineType {
+            void [a, b, c]
+            return {} as any
+          }
+          /**
+           * Internal APIs are exempt.
+           * @internal
+           */
+          export function internalFn(a: MissingWsType): void { void a }
+        `,
+      },
+      priv: {
+        'index.ts': `
+          import type { MissingWsType } from 'undeclared'
+          /** Private packages are exempt. */
+          export function privFn(a: MissingWsType): void { void a }
+        `,
+      },
+    }, {
+      manifests: {
+        dep: {},
+        undeclared: {},
+        app: {
+          dependencies: { 'ext-declared': '^1.0.0', 'typed-lib': '^1.0.0' },
+          peerDependencies: { dep: '*' },
+          devDependencies: { undeclared: '*', 'ext-missing': '^1.0.0', '@types/typed-lib': '^1.0.0' },
+        },
+        priv: {
+          private: true,
+        },
+      },
+      extraFiles: {
+        'node_modules/ext-declared/package.json': JSON.stringify({ name: 'ext-declared', types: 'index.d.ts' }),
+        'node_modules/ext-declared/index.d.ts': 'export interface ExtDeclared { a: number }\n',
+        'node_modules/ext-missing/package.json': JSON.stringify({ name: 'ext-missing', types: 'index.d.ts' }),
+        'node_modules/ext-missing/index.d.ts': 'export interface ExtMissing { b: number }\n',
+        'node_modules/ext-inline/package.json': JSON.stringify({ name: 'ext-inline', types: 'index.d.ts' }),
+        'node_modules/ext-inline/index.d.ts': 'export interface InlineType { c: number }\n',
+        'node_modules/typed-lib/package.json': JSON.stringify({ name: 'typed-lib', main: 'index.js' }),
+        'node_modules/typed-lib/index.js': 'export {}\n',
+        'node_modules/@types/typed-lib/package.json': JSON.stringify({ name: '@types/typed-lib', types: 'index.d.ts' }),
+        'node_modules/@types/typed-lib/index.d.ts': 'export interface LibType { d: number }\n',
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'undeclared-type-dependency').map(issue => [issue.id, issue.message]).sort()).toEqual([
+      ['app:bad', 'function app:bad references type from undeclared dependency "@types/typed-lib".'],
+      ['app:bad', 'function app:bad references type from undeclared dependency "ext-inline".'],
+      ['app:bad', 'function app:bad references type from undeclared dependency "ext-missing".'],
+      ['app:bad', 'function app:bad references type from undeclared dependency "undeclared".'],
+    ])
+  })
+
+  it('validates @param tags against callable parameters and constructor parameter properties', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Valid params including dotted path and overload union.
+           * @param opts - options object.
+           * @param opts.flag - flag option.
+           * @param extra - extra argument on second overload.
+           */
+          export function ok(opts: { flag?: boolean }): void
+          export function ok(opts: { flag?: boolean }, extra: number): void
+          export function ok(opts: { flag?: boolean }, extra?: number) { void [opts, extra] }
+
+          /**
+           * Function-typed variable supports param tags.
+           * @param value - input value.
+           */
+          export const okFnVar: (value: string) => void = (value) => { void value }
+
+          /**
+           * Non-callable variable with param tag.
+           * @param ghost - invalid.
+           */
+          export const badVar = 1
+
+          /**
+           * Unknown parameter name.
+           * @param renamed - stale name.
+           * @param missing.nested - stale root.
+           */
+          export function badParam(actual: string): void { void actual }
+
+          /**
+           * Class with param tag on class declaration.
+           * @param bogus - invalid.
+           */
+          export class Svc {
+            /**
+             * Constructor repeating public/protected param properties.
+             * @param pub - redundant.
+             * @param prot - redundant.
+             * @param priv - private param property is allowed in constructor param tags.
+             * @param regular - regular param is allowed.
+             */
+            constructor(
+              /** Public prop. */
+              public pub: string,
+              /** Protected prop. */
+              protected prot: string,
+              private priv: string,
+              regular: number,
+            ) {
+              void [this.priv, regular]
+            }
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'invalid-param-tag').map(issue => [issue.id, issue.message])).toEqual([
+      ['foo:Svc', 'class foo:Svc has @param "bogus" on a non-callable declaration.'],
+      ['foo:Svc#constructor', 'constructor foo:Svc#constructor repeats parameter property "prot" in constructor @param; document it on the parameter property instead.'],
+      ['foo:Svc#constructor', 'constructor foo:Svc#constructor repeats parameter property "pub" in constructor @param; document it on the parameter property instead.'],
+      ['foo:badParam', 'function foo:badParam documents unknown parameter "missing.nested" in @param.'],
+      ['foo:badParam', 'function foo:badParam documents unknown parameter "renamed" in @param.'],
+      ['foo:badVar', 'variable foo:badVar has @param "ghost" on a non-callable declaration.'],
+    ])
+  })
+
+  it('reports redundant, duplicate and shadowed stability tags with required exemptions', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Experimental class.
+           * @experimental
+           */
+          export class ExpClass {
+            /**
+             * Redundant experimental.
+             * @experimental
+             */
+            repeated(): void {}
+            /**
+             * Underscore member requires direct experimental tag: exempt.
+             * @experimental
+             */
+            _requiredDirect(): void {}
+          }
+          /**
+           * Deprecated class.
+           * @deprecated
+           */
+          export class DepClass {
+            /**
+             * Bare deprecated is redundant.
+             * @deprecated
+             */
+            bare(): void {}
+            /**
+             * Specific replacement pointer is exempt.
+             * @deprecated Use newMethod() instead.
+             */
+            withPointer(): void {}
+          }
+          /**
+           * Experimental namespace.
+           * @experimental
+           */
+          export namespace ExpNs {
+            /**
+             * Redundant on namespace member.
+             * @experimental
+             */
+            export function helper(): void {}
+          }
+          /**
+           * Duplicate and shadowed tags on one declaration.
+           * @internal
+           * @experimental
+           * @experimental
+           */
+          export function multiTag(): void {}
+          /**
+           * Overloads with distinct stability tags on separate declarations are allowed.
+           * @experimental
+           */
+          export function overloaded(x: string): void
+          /** @deprecated Pass a string. */
+          export function overloaded(x: number): void
+          export function overloaded(x: string | number) { void x }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'redundant-stability-tag').map(issue => [issue.id, issue.message]).sort()).toEqual([
+      ['foo:DepClass#bare', 'method foo:DepClass#bare repeats @deprecated which is already inherited from its container.'],
+      ['foo:ExpClass#repeated', 'method foo:ExpClass#repeated repeats @experimental which is already inherited from its container.'],
+      ['foo:ExpNs.helper', 'function foo:ExpNs.helper repeats @experimental which is already inherited from its container.'],
+      ['foo:multiTag', 'function foo:multiTag has @experimental shadowed by a higher-precedence stability tag.'],
+      ['foo:multiTag', 'function foo:multiTag specifies @experimental more than once.'],
     ])
   })
 })

@@ -22,20 +22,43 @@ const TSCONFIG = JSON.stringify({
   },
 })
 
+/** Options of {@link catalog}. */
+export interface CatalogFixtureOptions {
+  /** Additional fields merged into each package's `package.json` (disables auto-wiring workspace dependencies for that package). */
+  manifests?: Record<string, Record<string, unknown>>
+  /** Additional files written relative to the temporary workspace root (such as `node_modules/...`). */
+  extraFiles?: Record<string, string>
+}
+
 /**
  * Create a workspace whose packages are given as a map from package names
  * to the source files of the package, then extract its catalog.
  */
-export function catalog(packages: Record<string, Record<string, string>>): Catalog {
+export function catalog(
+  packages: Record<string, Record<string, string>>,
+  options: CatalogFixtureOptions = {},
+): Catalog {
   const root = mkdtempSync(join(tmpdir(), 'api-catalog-test-'))
   roots.push(root)
   const files: Record<string, string> = {
     'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
     'tsconfig.json': TSCONFIG,
+    ...options.extraFiles,
   }
+  const allNames = Object.keys(packages)
   for (const [name, sources] of Object.entries(packages)) {
     const dir = `packages/${name}`
-    files[`${dir}/package.json`] = JSON.stringify({ name, type: 'module', exports: { '.': { types: './lib/index.d.ts' } } })
+    const custom = options.manifests?.[name]
+    const defaultDeps = custom
+      ? undefined
+      : Object.fromEntries(allNames.filter(other => other !== name).map(other => [other, '*']))
+    files[`${dir}/package.json`] = JSON.stringify({
+      name,
+      type: 'module',
+      exports: { '.': { types: './lib/index.d.ts' } },
+      ...(defaultDeps && Object.keys(defaultDeps).length ? { dependencies: defaultDeps } : {}),
+      ...custom,
+    })
     files[`${dir}/tsconfig.json`] = JSON.stringify({ compilerOptions: { rootDir: 'src', outDir: 'lib' } })
     for (const [path, content] of Object.entries(sources)) files[`${dir}/src/${path}`] = content
   }

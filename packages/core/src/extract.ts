@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiKind, type Catalog, type DeprecatedUsage, type Directive, type JsDocMeta, type PrivateAccess, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiKind, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
 /** Options of {@link extract}. */
@@ -20,6 +20,9 @@ interface DeclEntryInfo {
 }
 
 const STABILITY_TAGS = ['internal', 'deprecated', 'experimental'] as const
+const STABILITY_TAG_SET = new Set<string>(STABILITY_TAGS)
+const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
+const BUILTIN_TYPE_PACKAGES = new Set(['typescript', '@types/node', 'undici-types'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal'])
 const PROTOCOL_SYMBOL_RE = /^\[(Symbol\.|(?:Service|symbols)\.(?:init|invoke|metadata)\]$)/
 const MUTATING_ARRAY_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
@@ -70,7 +73,8 @@ class Extractor {
           const symbol = this.resolveAlias(exported)
           if (!this.isLocal(symbol)) continue
           const internal = internalExportNames.has(exported.name)
-          if (!internal) this.recordExportedSymbol(pkgExports, symbol)
+          const declInternal = this.getStabilityTag((symbol.declarations ?? []) as Declaration[]) === 'internal'
+          if (!internal && !declInternal) this.recordExportedSymbol(pkgExports, symbol)
           const key = symbol.declarations![0]
           let candidate = candidates.get(key)
           if (!candidate) candidates.set(key, candidate = { symbol, list: [] })
@@ -123,8 +127,9 @@ class Extractor {
     for (const [id, { decls, pkg }] of this.entryMeta) {
       const entry = this.entries.get(id)
       if (!entry || entry.stability === 'internal' || entry.inherited) continue
-      const forgotten = this.findForgottenExports(decls, pkg)
-      if (forgotten.length) entry.forgottenExports = forgotten
+      const { forgottenExports, undeclaredTypeDependencies } = this.analyzeSignatureReferences(decls, pkg)
+      if (forgottenExports.length) entry.forgottenExports = forgottenExports
+      if (undeclaredTypeDependencies.length) entry.undeclaredTypeDependencies = undeclaredTypeDependencies
     }
 
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -198,7 +203,9 @@ class Extractor {
     if (symbol.flags & (this.ts.SymbolFlags.ValueModule | this.ts.SymbolFlags.NamespaceModule)) {
       for (const exported of this.checker.getExportsOfModule(symbol)) {
         const target = this.resolveAlias(exported)
-        if (this.isLocal(target)) this.recordExportedSymbol(set, target, seen)
+        if (this.isLocal(target) && this.getStabilityTag((target.declarations ?? []) as Declaration[]) !== 'internal') {
+          this.recordExportedSymbol(set, target, seen)
+        }
       }
     }
   }
@@ -254,6 +261,10 @@ class Extractor {
     const target = this.getJsDocTarget(decl)
     const nodes = this.ts.getJSDocCommentsAndTags(target)
     return nodes.filter((node): node is ts.JSDoc => this.ts.isJSDoc(node))
+  }
+
+  private getOwnJsDocTags(decl: ts.Node): readonly ts.JSDocTag[] {
+    return this.getJsDocBlocks(decl).flatMap(doc => doc.tags ?? [])
   }
 
   private getStabilityTag(decls: ts.Node[]): Exclude<Stability, 'stable'> | undefined {
@@ -357,13 +368,30 @@ class Extractor {
     return false
   }
 
+  private collectBindingNames(name: ts.BindingName, target: Set<string>) {
+    const { ts } = this
+    if (ts.isIdentifier(name)) {
+      target.add(name.text)
+    } else {
+      for (const el of name.elements) {
+        if (ts.isBindingElement(el)) this.collectBindingNames(el.name, target)
+      }
+    }
+  }
+
   private extractJsDocMeta(
     decls: Declaration[],
-    required: boolean,
-    isEvent = false,
-    privateRequired = false,
+    options: {
+      kind: ApiKind
+      name: string
+      required: boolean
+      isEvent?: boolean
+      privateRequired?: boolean
+      containerStability?: Stability
+    },
   ): JsDocMeta | undefined {
     const { ts } = this
+    const { kind, name, required, isEvent = false, privateRequired = false, containerStability } = options
     const meta: JsDocMeta = {}
     if (required) meta.required = true
     if (privateRequired) meta.privateRequired = true
@@ -374,10 +402,56 @@ class Extractor {
 
     const invalidModifierTags = new Set<string>()
     const typedTags = new Set<string>()
+    const invalidParamMap = new Map<string, InvalidParamTag>()
+    const redundantStabilityMap = new Map<string, RedundantStabilityTag>()
     let eventMode: string | undefined
 
+    // Collect valid parameter names (and public/protected constructor parameter properties) for `@param` validation.
+    let isCallable = false
+    const validParamNames = new Set<string>()
+    const paramPropNames = new Set<string>()
     for (const decl of decls) {
-      for (const tag of ts.getJSDocTags(this.getJsDocTarget(decl))) {
+      if (ts.isFunctionLike(decl) || ts.isCallSignatureDeclaration(decl) || ts.isConstructSignatureDeclaration(decl)) {
+        isCallable = true
+        for (const param of decl.parameters) {
+          if (ts.isIdentifier(param.name) && param.name.text === 'this') continue
+          this.collectBindingNames(param.name, validParamNames)
+          if (
+            ts.isConstructorDeclaration(decl)
+            && ts.isParameterPropertyDeclaration(param, decl)
+            && !this.hasModifier(param, ts.ModifierFlags.Private)
+            && ts.isIdentifier(param.name)
+          ) {
+            paramPropNames.add(param.name.text)
+          }
+        }
+      } else if (
+        ts.isPropertyDeclaration(decl)
+        || ts.isPropertySignature(decl)
+        || ts.isVariableDeclaration(decl)
+        || ts.isGetAccessorDeclaration(decl)
+      ) {
+        const type = this.checker.getTypeAtLocation(decl)
+        const sigs = type.getCallSignatures()
+        if (sigs.length) {
+          isCallable = true
+          for (const sig of sigs) {
+            for (const param of sig.parameters) {
+              if (param.name !== 'this') validParamNames.add(param.name)
+            }
+          }
+        }
+      }
+    }
+
+    const underscoreExperimentalExempt = UNDERSCORE_KINDS.has(kind)
+      && name.startsWith('_')
+      && containerStability === 'experimental'
+
+    for (const decl of decls) {
+      const stabilityTags: ts.JSDocTag[] = []
+      const seenStability = new Map<Exclude<Stability, 'stable'>, number>()
+      for (const tag of this.getOwnJsDocTags(decl)) {
         const tagName = tag.tagName.text
         if (MODIFIER_TAGS.has(tagName) && this.commentText(tag.comment).length > 0) {
           invalidModifierTags.add(tagName)
@@ -385,14 +459,63 @@ class Extractor {
         if ((ts.isJSDocParameterTag(tag) || ts.isJSDocReturnTag(tag)) && tag.typeExpression) {
           typedTags.add(`@${tagName}`)
         }
+        if (ts.isJSDocParameterTag(tag)) {
+          let root: ts.EntityName = tag.name
+          while (ts.isQualifiedName(root)) root = root.left
+          const rootName = root.text
+          const displayName = tag.name.getText()
+          let reason: InvalidParamTag['reason'] | undefined
+          if (!isCallable) reason = 'non-callable'
+          else if (paramPropNames.has(rootName)) reason = 'param-property'
+          else if (!validParamNames.has(rootName)) reason = 'unknown'
+          if (reason) {
+            const key = `${reason}\0${displayName}`
+            if (!invalidParamMap.has(key)) invalidParamMap.set(key, { name: displayName, reason })
+          }
+        }
+        if (STABILITY_TAG_SET.has(tagName)) {
+          const stab = tagName as Exclude<Stability, 'stable'>
+          stabilityTags.push(tag)
+          seenStability.set(stab, (seenStability.get(stab) ?? 0) + 1)
+        }
         if (isEvent && tagName === 'mode' && eventMode === undefined) {
           eventMode = this.commentText(tag.comment)
+        }
+      }
+
+      for (const [stab, count] of seenStability) {
+        if (count > 1) {
+          redundantStabilityMap.set(`duplicate\0${stab}`, { tag: stab, reason: 'duplicate' })
+        }
+      }
+      if (seenStability.size > 1) {
+        const dominant = STABILITY_TAGS.find(stab => seenStability.has(stab))!
+        for (const stab of seenStability.keys()) {
+          if (stab !== dominant) {
+            redundantStabilityMap.set(`shadowed\0${stab}`, { tag: stab, reason: 'shadowed' })
+          }
+        }
+      }
+      if (containerStability && containerStability !== 'stable' && seenStability.has(containerStability)) {
+        const exemptExperimental = containerStability === 'experimental' && underscoreExperimentalExempt
+        const exemptDeprecated = containerStability === 'deprecated'
+          && stabilityTags.some(t => t.tagName.text === 'deprecated' && this.commentText(t.comment).length > 0)
+        if (!exemptExperimental && !exemptDeprecated) {
+          redundantStabilityMap.set(`inherited\0${containerStability}`, { tag: containerStability, reason: 'inherited' })
         }
       }
     }
 
     if (invalidModifierTags.size) meta.invalidModifierTags = [...invalidModifierTags].sort()
     if (typedTags.size) meta.typedTags = [...typedTags].sort()
+    if (invalidParamMap.size) {
+      meta.invalidParamTags = [...invalidParamMap.values()]
+        .sort((a, b) => a.name.localeCompare(b.name) || a.reason.localeCompare(b.reason))
+    }
+    if (redundantStabilityMap.size) {
+      meta.redundantStabilityTags = [...redundantStabilityMap.values()]
+        .sort((a, b) => a.tag.localeCompare(b.tag) || a.reason.localeCompare(b.reason))
+    }
 
     if (isEvent) {
       meta.isEvent = true
@@ -506,9 +629,9 @@ class Extractor {
     return false
   }
 
-  private isDirectArrayMutation(id: ts.Identifier): boolean {
+  private isMutableArrayUsage(expr: ts.Expression): boolean {
     const { ts } = this
-    let ref: ts.Node = id
+    let ref: ts.Expression = expr
     while (
       ref.parent
       && (ts.isParenthesizedExpression(ref.parent)
@@ -546,30 +669,68 @@ class Extractor {
       if (this.isWriteTarget(parent)) return true
       return false
     }
+    // Passed to a parameter, returned, or initialized into a target expecting a mutable array.
+    const contextual = this.checker.getContextualType(ref)
+    if (contextual && this.isMutableArrayType(contextual)) return true
+    // Assigned to a variable or property whose declared type is a mutable array.
+    if (ts.isBinaryExpression(parent) && parent.right === ref && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (this.isMutableArrayType(this.checker.getTypeAtLocation(parent.left))) return true
+    }
     return false
   }
 
-  private isParamMutatedInBody(param: ts.ParameterDeclaration, body: ts.Node): boolean {
+  private isParamRequiresMutableArray(
+    param: ts.ParameterDeclaration,
+    body: ts.Node,
+    classDecl?: ts.ClassDeclaration,
+  ): boolean {
     const { ts } = this
     if (!ts.isIdentifier(param.name)) return false
     const paramSymbol = this.checker.getSymbolAtLocation(param.name)
     if (!paramSymbol) return false
-    let mutated = false
-    const visit = (node: ts.Node) => {
-      if (mutated) return
+    const isParamSymbol = (sym: ts.Symbol | undefined) =>
+      Boolean(sym && (sym === paramSymbol || sym.valueDeclaration === param))
+    let required = false
+    const visitBody = (node: ts.Node) => {
+      if (required) return
       if (ts.isIdentifier(node) && !this.isNonUsageIdentifier(node)) {
-        if (this.checker.getSymbolAtLocation(node) === paramSymbol && this.isDirectArrayMutation(node)) {
-          mutated = true
+        if (isParamSymbol(this.checker.getSymbolAtLocation(node)) && this.isMutableArrayUsage(node)) {
+          required = true
           return
         }
       }
-      ts.forEachChild(node, visit)
+      ts.forEachChild(node, visitBody)
     }
-    visit(body)
-    return mutated
+    visitBody(body)
+    if (required) return true
+
+    // For constructor parameter properties, also check `this.<prop>` usages across the class.
+    if (classDecl && ts.isConstructorDeclaration(param.parent) && ts.isParameterPropertyDeclaration(param, param.parent)) {
+      const propName = param.name.text
+      const visitClass = (node: ts.Node) => {
+        if (required) return
+        if (
+          ts.isPropertyAccessExpression(node)
+          && node.expression.kind === ts.SyntaxKind.ThisKeyword
+          && node.name.text === propName
+          && isParamSymbol(this.checker.getSymbolAtLocation(node.name))
+          && this.isMutableArrayUsage(node)
+        ) {
+          required = true
+          return
+        }
+        ts.forEachChild(node, visitClass)
+      }
+      visitClass(classDecl)
+    }
+    return required
   }
 
-  private findMutableArrayParams(publicDecls: Declaration[], allDecls: Declaration[] = publicDecls): string[] {
+  private findMutableArrayParams(
+    publicDecls: Declaration[],
+    allDecls: Declaration[] = publicDecls,
+    classDecl?: ts.ClassDeclaration,
+  ): string[] {
     const { ts } = this
     const result = new Set<string>()
     type CallableDecl = ts.SignatureDeclarationBase & { body?: ts.Node }
@@ -592,7 +753,7 @@ class Extractor {
           : this.isMutableArrayType(this.checker.getTypeAtLocation(param))
         if (!isMutable) continue
         const implParam = implParams?.[i]
-        if (impl?.body && implParam && !implParam.dotDotDotToken && this.isParamMutatedInBody(implParam, impl.body)) {
+        if (impl?.body && implParam && !implParam.dotDotDotToken && this.isParamRequiresMutableArray(implParam, impl.body, classDecl)) {
           continue
         }
         const name = ts.isIdentifier(param.name) ? param.name.text : this.print(param.name)
@@ -660,6 +821,7 @@ class Extractor {
     pkg: WorkspacePackage,
     inherited?: Stability,
     defaultOnly = false,
+    fromContainer = false,
   ) {
     const key = symbol.declarations![0]
     if (this.visited.has(key)) return
@@ -700,7 +862,12 @@ class Extractor {
       : kind === 'function'
         ? (overloads.length ? overloads : functions)
         : [primary]
-    const jsdoc = this.extractJsDocMeta(docDecls, docRequired)
+    const jsdoc = this.extractJsDocMeta(docDecls, {
+      kind,
+      name,
+      required: docRequired,
+      containerStability: fromContainer ? inherited : undefined,
+    })
     const mutableArrayParams = this.findMutableArrayParams(decls, functions)
     const entry = this.add({
       module,
@@ -725,7 +892,7 @@ class Extractor {
         // Static class members also appear in `getExportsOfModule` for class+namespace merges;
         // `visitMembers` already handles them (including excluding `private` members).
         if (target.declarations?.every(decl => this.ts.isClassElement(decl))) continue
-        if (this.isLocal(target)) this.visitSymbol(target, module, `${path}.${exported.name}`, exported.name, pkg, memberInherited)
+        if (this.isLocal(target)) this.visitSymbol(target, module, `${path}.${exported.name}`, exported.name, pkg, memberInherited, false, true)
       }
     }
   }
@@ -963,9 +1130,16 @@ class Extractor {
       && name.startsWith('_')
       && (kind === 'method' || kind === 'property')
 
-    const jsdoc = this.extractJsDocMeta(publicDecls, docRequired, isEvent, privateRequired)
+    const jsdoc = this.extractJsDocMeta(publicDecls, {
+      kind,
+      name,
+      required: docRequired,
+      isEvent,
+      privateRequired,
+      containerStability: inherited,
+    })
     const mutableArrayParams = (kind === 'method' || kind === 'constructor' || kind === 'signature')
-      ? this.findMutableArrayParams(publicDecls, sameKind)
+      ? this.findMutableArrayParams(publicDecls, sameKind, classDecl)
       : []
     const redundantPublic = sameKind.some(decl => this.hasRedundantPublic(decl))
     const entry = this.add({
@@ -983,66 +1157,179 @@ class Extractor {
     this.registerDeclEntry(entry, sameKind, publicDecls, inherited)
   }
 
-  private findForgottenExports(decls: Declaration[], pkg: WorkspacePackage): string[] {
+  private extractPackageNameFromSpecifier(specifier: string): string | undefined {
+    if (!specifier || specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('node:')) return undefined
+    if (specifier.startsWith('@')) {
+      const parts = specifier.split('/')
+      return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : undefined
+    }
+    return specifier.split('/')[0]
+  }
+
+  private extractPackageNameFromFile(fileName: string): string | undefined {
+    const wsPkg = this.findPackageForFile(fileName)
+    if (wsPkg) return wsPkg.name
+    const normalized = resolve(fileName).split(sep).join('/')
+    const idx = normalized.lastIndexOf('/node_modules/')
+    if (idx < 0) return undefined
+    const rest = normalized.slice(idx + 14)
+    return this.extractPackageNameFromSpecifier(rest)
+  }
+
+  private getImportPackageForSymbol(symbol: ts.Symbol, declaringPkg: WorkspacePackage): string | undefined {
+    const { ts } = this
+    for (const decl of symbol.declarations ?? []) {
+      if (!this.isInPackage(decl, declaringPkg)) continue
+      let current: ts.Node | undefined = decl
+      while (current && !ts.isImportDeclaration(current) && !ts.isSourceFile(current)) {
+        current = current.parent
+      }
+      if (current && ts.isImportDeclaration(current) && ts.isStringLiteral(current.moduleSpecifier)) {
+        return this.extractPackageNameFromSpecifier(current.moduleSpecifier.text)
+      }
+    }
+    return undefined
+  }
+
+  private analyzeSignatureReferences(decls: Declaration[], pkg: WorkspacePackage): {
+    forgottenExports: string[]
+    undeclaredTypeDependencies: string[]
+  } {
     const { ts } = this
     const exported = this.exportedDecls.get(pkg)
-    if (!exported) return []
     const missing = new Set<string>()
-    const visitedTypes = new Set<ts.Type>()
-
-    const checkSymbol = (symbol: ts.Symbol | undefined) => {
-      if (!symbol) return
-      const resolved = this.resolveAlias(symbol)
-      if (resolved.flags & (ts.SymbolFlags.TypeParameter | ts.SymbolFlags.FunctionScopedVariable | ts.SymbolFlags.BlockScopedVariable)) {
-        return
-      }
-      const symDecls = resolved.declarations
-      if (!symDecls?.length) return
-      const ownDecls = symDecls.filter(decl => this.isInPackage(decl, pkg) && !this.isAmbientModuleMember(decl))
-      if (!ownDecls.length) return
-      if (symDecls.some(decl => exported.has(decl))) return
-      // Ignore anonymous literals and declarations local to a function body.
-      const isTopOrNs = ownDecls.some((decl) => {
-        const parent = decl.parent
-        return ts.isSourceFile(parent) || ts.isModuleBlock(parent)
-      })
-      if (!isTopOrNs) return
-      if (!resolved.name || resolved.name.startsWith('__')) return
-      missing.add(resolved.name)
-    }
-
-    const visitType = (type: ts.Type | undefined) => {
-      if (!type || visitedTypes.has(type)) return
-      visitedTypes.add(type)
-      if (type.aliasSymbol) checkSymbol(type.aliasSymbol)
-      if (type.symbol) checkSymbol(type.symbol)
-      if (type.aliasTypeArguments) {
-        for (const arg of type.aliasTypeArguments) visitType(arg)
-      }
-      if (type.isUnionOrIntersection()) {
-        for (const part of type.types) visitType(part)
-      }
-      if (type.flags & ts.TypeFlags.Object) {
-        const objType = type as ts.ObjectType
-        if (objType.objectFlags & ts.ObjectFlags.Reference) {
-          for (const arg of this.checker.getTypeArguments(objType as ts.TypeReference)) visitType(arg)
-        }
-      }
-    }
-
-    const visitTypeNode = (node: ts.Node | undefined) => {
-      if (!node) return
-      if (ts.isTypeReferenceNode(node)) {
-        checkSymbol(this.checker.getSymbolAtLocation(node.typeName))
-      } else if (ts.isExpressionWithTypeArguments(node)) {
-        checkSymbol(this.checker.getSymbolAtLocation(node.expression))
-      } else if (ts.isTypeQueryNode(node)) {
-        checkSymbol(this.checker.getSymbolAtLocation(node.exprName))
-      }
-      ts.forEachChild(node, visitTypeNode)
-    }
+    const undeclaredDeps = new Set<string>()
 
     for (const decl of decls) {
+      const declaringPkg = this.findPackageForFile(decl.getSourceFile().fileName)
+      const checkDeps = Boolean(declaringPkg && !declaringPkg.private)
+      const declaredDeps = checkDeps ? new Set(declaringPkg!.dependencies ?? []) : undefined
+      const visitedTypes = new Set<ts.Type>()
+
+      const checkForgotten = (symbol: ts.Symbol | undefined) => {
+        if (!symbol || !exported) return
+        const resolved = this.resolveAlias(symbol)
+        if (resolved.flags & (ts.SymbolFlags.TypeParameter | ts.SymbolFlags.FunctionScopedVariable | ts.SymbolFlags.BlockScopedVariable)) {
+          return
+        }
+        const symDecls = resolved.declarations
+        if (!symDecls?.length) return
+        const ownDecls = symDecls.filter(d => this.isInPackage(d, pkg) && !this.isAmbientModuleMember(d))
+        if (!ownDecls.length) return
+        if (symDecls.some(d => exported.has(d))) return
+        // Ignore anonymous literals and declarations local to a function body.
+        const isTopOrNs = ownDecls.some((d) => {
+          const parent = d.parent
+          return ts.isSourceFile(parent) || ts.isModuleBlock(parent)
+        })
+        if (!isTopOrNs) return
+        if (!resolved.name || resolved.name.startsWith('__')) return
+        missing.add(resolved.name)
+      }
+
+      const checkDependency = (symbol: ts.Symbol | undefined) => {
+        if (!symbol || !declaringPkg || !declaredDeps) return
+        const importedPkg = this.getImportPackageForSymbol(symbol, declaringPkg)
+        if (importedPkg) {
+          if (importedPkg === declaringPkg.name || BUILTIN_TYPE_PACKAGES.has(importedPkg)) return
+          if (!declaredDeps.has(importedPkg)) {
+            undeclaredDeps.add(importedPkg)
+            return
+          }
+          // When importing a runtime package whose types come from `@types/<x>`,
+          // ensure `@types/<x>` is also declared in the package manifest.
+          const resolved = this.resolveAlias(symbol)
+          const symDecls = resolved.declarations ?? []
+          const typesPkgs = new Set<string>()
+          let allTypes = symDecls.length > 0
+          for (const d of symDecls) {
+            const depPkg = this.extractPackageNameFromFile(d.getSourceFile().fileName)
+            if (depPkg && depPkg.startsWith('@types/') && !BUILTIN_TYPE_PACKAGES.has(depPkg)) {
+              typesPkgs.add(depPkg)
+            } else {
+              allTypes = false
+              break
+            }
+          }
+          if (allTypes) {
+            for (const typesPkg of typesPkgs) {
+              if (!declaredDeps.has(typesPkg)) undeclaredDeps.add(typesPkg)
+            }
+          }
+          return
+        }
+
+        const resolved = this.resolveAlias(symbol)
+        if (resolved.flags & (ts.SymbolFlags.TypeParameter | ts.SymbolFlags.FunctionScopedVariable | ts.SymbolFlags.BlockScopedVariable)) {
+          return
+        }
+        const symDecls = resolved.declarations
+        if (!symDecls?.length) return
+        const primaryDecls = symDecls.filter(d => !this.isAmbientModuleMember(d))
+        const targetDecls = primaryDecls.length ? primaryDecls : symDecls
+        const candidateDeps = new Set<string>()
+        for (const d of targetDecls) {
+          const sf = d.getSourceFile()
+          const depPkg = this.extractPackageNameFromFile(sf.fileName)
+          if (!depPkg) {
+            // Local file outside packages or global ambient script.
+            return
+          }
+          if (depPkg === declaringPkg.name || BUILTIN_TYPE_PACKAGES.has(depPkg) || declaredDeps.has(depPkg)) {
+            return
+          }
+          if (!ts.isExternalModule(sf) && !this.isAmbientModuleMember(d)) {
+            // Ambient global script declaration (e.g. lib/global type).
+            return
+          }
+          candidateDeps.add(depPkg)
+        }
+        for (const depPkg of candidateDeps) undeclaredDeps.add(depPkg)
+      }
+
+      const checkSymbol = (symbol: ts.Symbol | undefined) => {
+        checkForgotten(symbol)
+        checkDependency(symbol)
+      }
+
+      const visitType = (type: ts.Type | undefined) => {
+        if (!type || visitedTypes.has(type)) return
+        visitedTypes.add(type)
+        if (type.aliasSymbol) checkSymbol(type.aliasSymbol)
+        if (type.symbol) checkSymbol(type.symbol)
+        if (type.aliasTypeArguments) {
+          for (const arg of type.aliasTypeArguments) visitType(arg)
+        }
+        if (type.isUnionOrIntersection()) {
+          for (const part of type.types) visitType(part)
+        }
+        if (type.flags & ts.TypeFlags.Object) {
+          const objType = type as ts.ObjectType
+          if (objType.objectFlags & ts.ObjectFlags.Reference) {
+            for (const arg of this.checker.getTypeArguments(objType as ts.TypeReference)) visitType(arg)
+          }
+        }
+      }
+
+      const visitTypeNode = (node: ts.Node | undefined) => {
+        if (!node) return
+        if (ts.isTypeReferenceNode(node)) {
+          checkSymbol(this.checker.getSymbolAtLocation(node.typeName))
+        } else if (ts.isExpressionWithTypeArguments(node)) {
+          checkSymbol(this.checker.getSymbolAtLocation(node.expression))
+        } else if (ts.isTypeQueryNode(node)) {
+          checkSymbol(this.checker.getSymbolAtLocation(node.exprName))
+        } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+          if (declaringPkg && declaredDeps) {
+            const importedPkg = this.extractPackageNameFromSpecifier(node.argument.literal.text)
+            if (importedPkg && importedPkg !== declaringPkg.name && !BUILTIN_TYPE_PACKAGES.has(importedPkg) && !declaredDeps.has(importedPkg)) {
+              undeclaredDeps.add(importedPkg)
+            }
+          }
+        }
+        ts.forEachChild(node, visitTypeNode)
+      }
+
       if (ts.isClassDeclaration(decl) || ts.isInterfaceDeclaration(decl)) {
         for (const tp of decl.typeParameters ?? []) visitTypeNode(tp)
         for (const clause of decl.heritageClauses ?? []) visitTypeNode(clause)
@@ -1078,10 +1365,83 @@ class Extractor {
       }
     }
 
-    return [...missing].sort()
+    return {
+      forgottenExports: [...missing].sort(),
+      undeclaredTypeDependencies: [...undeclaredDeps].sort(),
+    }
   }
 
-  findPrivateAccesses(packages: WorkspacePackage[]): PrivateAccess[] {
+  private hasInternalTag(node: ts.Node): boolean {
+    const { ts } = this
+    if (ts.getJSDocTags(node).some(tag => tag.tagName.text === 'internal')) return true
+    const target = this.getJsDocTarget(node)
+    return target !== node && ts.getJSDocTags(target).some(tag => tag.tagName.text === 'internal')
+  }
+
+  private resolveInternalDecl(decl: ts.Declaration): { target: string; targetPkg: WorkspacePackage } | undefined {
+    const { ts } = this
+    const targetPkg = this.findPackageForFile(decl.getSourceFile().fileName)
+    if (!targetPkg) return undefined
+    const info = this.declToEntry.get(decl)
+    if (info) {
+      return info.entry.stability === 'internal' ? { target: info.entry.id, targetPkg } : undefined
+    }
+    if (ts.isEnumMember(decl) && ts.isEnumDeclaration(decl.parent)) {
+      const parentInfo = this.declToEntry.get(decl.parent)
+      if (parentInfo && (parentInfo.entry.stability === 'internal' || this.hasInternalTag(decl))) {
+        const memberName = ts.isIdentifier(decl.name) || ts.isStringLiteralLike(decl.name) || ts.isNumericLiteral(decl.name)
+          ? decl.name.text
+          : this.print(decl.name)
+        return { target: `${parentInfo.entry.id}.${memberName}`, targetPkg }
+      }
+      return undefined
+    }
+    if (
+      ts.isPropertySignature(decl) || ts.isMethodSignature(decl)
+      || ts.isPropertyAssignment(decl) || ts.isShorthandPropertyAssignment(decl)
+      || ts.isMethodDeclaration(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl)
+    ) {
+      const ownInternal = this.hasInternalTag(decl)
+      let current: ts.Node | undefined = decl.parent
+      while (current) {
+        const ownerInfo = this.declToEntry.get(current as ts.Declaration)
+        if (ownerInfo) {
+          if (ownerInfo.entry.stability !== 'internal' && !ownInternal) return undefined
+          const name = this.getMemberName(decl as ts.ClassElement | ts.TypeElement)
+            ?? (decl.name && (ts.isIdentifier(decl.name) || ts.isStringLiteralLike(decl.name) || ts.isNumericLiteral(decl.name)) ? decl.name.text : undefined)
+          const target = !name
+            ? ownerInfo.entry.id
+            : `${ownerInfo.entry.id}${ownerInfo.entry.kind === 'variable' ? '.' : '#'}${name}`
+          return { target, targetPkg }
+        }
+        if (ts.isClassDeclaration(current) || ts.isFunctionLike(current) || ts.isSourceFile(current)) break
+        current = current.parent
+      }
+    }
+    return undefined
+  }
+
+  private resolveInternalSymbol(symbol: ts.Symbol | undefined): { target: string; targetPkg: WorkspacePackage } | undefined {
+    if (!symbol) return undefined
+    const resolved = this.resolveAlias(symbol)
+    for (const decl of resolved.declarations ?? []) {
+      const hit = this.resolveInternalDecl(decl)
+      if (hit) return hit
+    }
+    return undefined
+  }
+
+  private resolveInternalProperty(type: ts.Type | undefined, propName: string): { target: string; targetPkg: WorkspacePackage } | undefined {
+    if (!type) return undefined
+    const types = type.isUnion() ? type.types : [type]
+    for (const part of types) {
+      const hit = this.resolveInternalSymbol(part.getProperty(propName))
+      if (hit) return hit
+    }
+    return undefined
+  }
+
+  findInternalAccesses(packages: WorkspacePackage[]): InternalAccess[] {
     const { ts } = this
     const sorted = [...packages].sort((a, b) => b.dir.length - a.dir.length)
     const findPackage = (fileName: string) => {
@@ -1090,44 +1450,162 @@ class Extractor {
       }
     }
 
-    const result: PrivateAccess[] = []
+    const result: InternalAccess[] = []
+    const seen = new Set<string>()
     for (const sourceFile of this.program.getSourceFiles()) {
       if (sourceFile.isDeclarationFile) continue
       const sourcePkg = findPackage(sourceFile.fileName)
       if (!sourcePkg) continue
 
+      const record = (node: ts.Node, kind: 'private' | 'internal', target: string, targetPkg: WorkspacePackage) => {
+        if (targetPkg === sourcePkg) return
+        const loc = this.location(node)
+        const key = `${loc.file}\0${loc.line}\0${target}`
+        if (seen.has(key)) return
+        seen.add(key)
+        result.push({
+          kind,
+          target,
+          sourcePackage: sourcePkg.name,
+          targetPackage: targetPkg.name,
+          ...loc,
+        })
+      }
+
       const visit = (node: ts.Node) => {
-        if (
-          ts.isElementAccessExpression(node)
-          && (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
-        ) {
-          const propName = node.argumentExpression.text
-          const objType = this.checker.getTypeAtLocation(node.expression)
-          const types = objType.isUnion() ? objType.types : [objType]
-          for (const type of types) {
-            const prop = type.getProperty(propName)
-            const decl = prop?.declarations?.find(d => this.hasModifier(d, ts.ModifierFlags.Private))
-            if (!decl) continue
-            const targetPkg = findPackage(decl.getSourceFile().fileName)
-            if (!targetPkg || targetPkg === sourcePkg) continue
-            let target = `${targetPkg.name}:${propName}`
-            if (ts.isClassDeclaration(decl.parent) && decl.parent.name) {
-              const sep = this.hasModifier(decl, ts.ModifierFlags.Static) ? '.' : '#'
-              target = `${targetPkg.name}:${decl.parent.name.text}${sep}${propName}`
-            } else if (ts.isConstructorDeclaration(decl.parent) && ts.isClassDeclaration(decl.parent.parent) && decl.parent.parent.name) {
-              target = `${targetPkg.name}:${decl.parent.parent.name.text}#${propName}`
-            }
-            result.push({
-              target,
-              sourcePackage: sourcePkg.name,
-              targetPackage: targetPkg.name,
-              ...this.location(node),
-            })
-            break
+        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isJSDoc(node)) return
+
+        if (ts.isNewExpression(node)) {
+          let classHit: { target: string; targetPkg: WorkspacePackage } | undefined
+          if (ts.isIdentifier(node.expression)) {
+            classHit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(node.expression))
+          } else if (ts.isPropertyAccessExpression(node.expression)) {
+            classHit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(node.expression.name))
           }
+          if (classHit) {
+            record(node.expression, 'internal', classHit.target, classHit.targetPkg)
+          } else {
+            const sig = this.checker.getResolvedSignature(node)
+            const sigHit = sig?.declaration ? this.resolveInternalDecl(sig.declaration) : undefined
+            if (sigHit) record(node.expression, 'internal', sigHit.target, sigHit.targetPkg)
+            if (ts.isPropertyAccessExpression(node.expression)) visit(node.expression.expression)
+            else if (!ts.isIdentifier(node.expression)) visit(node.expression)
+          }
+          for (const typeArg of node.typeArguments ?? []) visit(typeArg)
+          for (const arg of node.arguments ?? []) visit(arg)
+          return
         }
+
+        if (ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node)) {
+          const callee = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression
+          const sig = this.checker.getResolvedSignature(node)
+          const sigHit = sig?.declaration ? this.resolveInternalDecl(sig.declaration) : undefined
+          if (sigHit) record(callee, 'internal', sigHit.target, sigHit.targetPkg)
+          ts.forEachChild(node, visit)
+          return
+        }
+
+        if (ts.isQualifiedName(node)) {
+          const hit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(node.right))
+          if (hit) {
+            record(node.right, 'internal', hit.target, hit.targetPkg)
+            return
+          }
+          visit(node.left)
+          return
+        }
+
+        if (ts.isPropertyAccessExpression(node)) {
+          const nameHit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(node.name))
+          if (nameHit) record(node.name, 'internal', nameHit.target, nameHit.targetPkg)
+          if (nameHit && (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
+            const exprNode = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression
+            const exprHit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(exprNode))
+            if (exprHit && (nameHit.target.startsWith(`${exprHit.target}.`) || nameHit.target.startsWith(`${exprHit.target}#`))) {
+              if (ts.isPropertyAccessExpression(node.expression)) visit(node.expression.expression)
+              return
+            }
+          }
+          visit(node.expression)
+          return
+        }
+
+        if (ts.isElementAccessExpression(node)) {
+          if (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) {
+            const propName = node.argumentExpression.text
+            const objType = this.checker.getTypeAtLocation(node.expression)
+            const types = objType.isUnion() ? objType.types : [objType]
+            let foundPrivate = false
+            for (const type of types) {
+              const prop = type.getProperty(propName)
+              const decl = prop?.declarations?.find(d => this.hasModifier(d, ts.ModifierFlags.Private))
+              if (!decl) continue
+              const targetPkg = findPackage(decl.getSourceFile().fileName)
+              if (!targetPkg || targetPkg === sourcePkg) continue
+              let target = `${targetPkg.name}:${propName}`
+              if (ts.isClassDeclaration(decl.parent) && decl.parent.name) {
+                const sep = this.hasModifier(decl, ts.ModifierFlags.Static) ? '.' : '#'
+                target = `${targetPkg.name}:${decl.parent.name.text}${sep}${propName}`
+              } else if (ts.isConstructorDeclaration(decl.parent) && ts.isClassDeclaration(decl.parent.parent) && decl.parent.parent.name) {
+                target = `${targetPkg.name}:${decl.parent.parent.name.text}#${propName}`
+              }
+              record(node, 'private', target, targetPkg)
+              foundPrivate = true
+              break
+            }
+            if (!foundPrivate) {
+              const hit = this.resolveInternalProperty(objType, propName)
+              if (hit) record(node, 'internal', hit.target, hit.targetPkg)
+            }
+          }
+          visit(node.expression)
+          visit(node.argumentExpression)
+          return
+        }
+
+        if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+          const nameNode = node.propertyName ?? node.name
+          const propName = ts.isIdentifier(nameNode) || ts.isStringLiteralLike(nameNode) || ts.isNumericLiteral(nameNode)
+            ? nameNode.text
+            : undefined
+          if (propName) {
+            const hit = this.resolveInternalProperty(this.checker.getTypeAtLocation(node.parent), propName)
+            if (hit) record(nameNode, 'internal', hit.target, hit.targetPkg)
+          }
+          ts.forEachChild(node, visit)
+          return
+        }
+
+        if (
+          (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) || ts.isMethodDeclaration(node))
+          && ts.isObjectLiteralExpression(node.parent)
+        ) {
+          const propName = ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name) || ts.isNumericLiteral(node.name)
+            ? node.name.text
+            : undefined
+          if (propName) {
+            const hit = this.resolveInternalProperty(this.checker.getContextualType(node.parent), propName)
+            if (hit) record(node.name, 'internal', hit.target, hit.targetPkg)
+          }
+          if (ts.isShorthandPropertyAssignment(node)) {
+            const valueHit = this.resolveInternalSymbol(this.checker.getShorthandAssignmentValueSymbol(node))
+            if (valueHit) record(node.name, 'internal', valueHit.target, valueHit.targetPkg)
+          }
+          ts.forEachChild(node, visit)
+          return
+        }
+
+        if (ts.isIdentifier(node)) {
+          if (!this.isNonUsageIdentifier(node)) {
+            const hit = this.resolveInternalSymbol(this.checker.getSymbolAtLocation(node))
+            if (hit) record(node, 'internal', hit.target, hit.targetPkg)
+          }
+          return
+        }
+
         ts.forEachChild(node, visit)
       }
+
       visit(sourceFile)
     }
 
@@ -1166,14 +1644,15 @@ class Extractor {
     return Boolean(info?.allDeprecated)
   }
 
-  private resolveDeprecatedDecl(decl: ts.Declaration, checkOverloadDirectly: boolean): string | undefined {
+  private resolveDeprecatedDecl(decl: ts.Declaration, checkOverloadDirectly: boolean): { target: string; targetPkg: WorkspacePackage } | undefined {
     const { ts } = this
-    if (!this.findPackageForFile(decl.getSourceFile().fileName)) return undefined
+    const targetPkg = this.findPackageForFile(decl.getSourceFile().fileName)
+    if (!targetPkg) return undefined
     const info = this.declToEntry.get(decl)
     if (info) {
-      if (info.allDeprecated) return info.entry.id
+      if (info.allDeprecated) return { target: info.entry.id, targetPkg }
       if (checkOverloadDirectly && info.partialDeprecated && this.hasDeprecatedTag(decl)) {
-        return info.entry.id
+        return { target: info.entry.id, targetPkg }
       }
       return undefined
     }
@@ -1183,7 +1662,7 @@ class Extractor {
         const memberName = ts.isIdentifier(decl.name) || ts.isStringLiteralLike(decl.name) || ts.isNumericLiteral(decl.name)
           ? decl.name.text
           : this.print(decl.name)
-        return `${parentInfo.entry.id}.${memberName}`
+        return { target: `${parentInfo.entry.id}.${memberName}`, targetPkg }
       }
       return undefined
     }
@@ -1200,9 +1679,10 @@ class Extractor {
           if (ownerInfo.entry.stability === 'internal') return undefined
           const name = this.getMemberName(decl as ts.ClassElement | ts.TypeElement)
             ?? (decl.name && (ts.isIdentifier(decl.name) || ts.isStringLiteralLike(decl.name) || ts.isNumericLiteral(decl.name)) ? decl.name.text : undefined)
-          if (!name) return ownerInfo.entry.id
-          const sep = ownerInfo.entry.kind === 'variable' ? '.' : '#'
-          return `${ownerInfo.entry.id}${sep}${name}`
+          const target = !name
+            ? ownerInfo.entry.id
+            : `${ownerInfo.entry.id}${ownerInfo.entry.kind === 'variable' ? '.' : '#'}${name}`
+          return { target, targetPkg }
         }
         if (ts.isClassDeclaration(current) || ts.isFunctionLike(current) || ts.isSourceFile(current)) break
         current = current.parent
@@ -1211,22 +1691,22 @@ class Extractor {
     return undefined
   }
 
-  private resolveDeprecatedSymbol(symbol: ts.Symbol | undefined): string | undefined {
+  private resolveDeprecatedSymbol(symbol: ts.Symbol | undefined): { target: string; targetPkg: WorkspacePackage } | undefined {
     if (!symbol) return undefined
     const resolved = this.resolveAlias(symbol)
     for (const decl of resolved.declarations ?? []) {
-      const target = this.resolveDeprecatedDecl(decl, false)
-      if (target) return target
+      const hit = this.resolveDeprecatedDecl(decl, false)
+      if (hit) return hit
     }
     return undefined
   }
 
-  private resolveDeprecatedProperty(type: ts.Type | undefined, propName: string): string | undefined {
+  private resolveDeprecatedProperty(type: ts.Type | undefined, propName: string): { target: string; targetPkg: WorkspacePackage } | undefined {
     if (!type) return undefined
     const types = type.isUnion() ? type.types : [type]
     for (const part of types) {
-      const target = this.resolveDeprecatedSymbol(part.getProperty(propName))
-      if (target) return target
+      const hit = this.resolveDeprecatedSymbol(part.getProperty(propName))
+      if (hit) return hit
     }
     return undefined
   }
@@ -1287,13 +1767,14 @@ class Extractor {
       const sourcePkg = findPackage(sourceFile.fileName)
       if (!sourcePkg) continue
 
-      const record = (node: ts.Node, target: string) => {
+      const record = (node: ts.Node, hit: { target: string; targetPkg: WorkspacePackage }) => {
+        if (hit.targetPkg === sourcePkg) return
         const loc = this.location(node)
-        const key = `${loc.file}\0${loc.line}\0${target}`
+        const key = `${loc.file}\0${loc.line}\0${hit.target}`
         if (seen.has(key)) return
         seen.add(key)
         result.push({
-          target,
+          target: hit.target,
           sourcePackage: sourcePkg.name,
           ...loc,
         })
@@ -1304,18 +1785,18 @@ class Extractor {
         if (this.isDeprecatedScope(node)) return
 
         if (ts.isNewExpression(node)) {
-          let classTarget: string | undefined
+          let classHit: { target: string; targetPkg: WorkspacePackage } | undefined
           if (ts.isIdentifier(node.expression)) {
-            classTarget = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.expression))
+            classHit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.expression))
           } else if (ts.isPropertyAccessExpression(node.expression)) {
-            classTarget = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.expression.name))
+            classHit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.expression.name))
           }
-          if (classTarget) {
-            record(node.expression, classTarget)
+          if (classHit) {
+            record(node.expression, classHit)
           } else {
             const sig = this.checker.getResolvedSignature(node)
-            const sigTarget = sig?.declaration ? this.resolveDeprecatedDecl(sig.declaration, true) : undefined
-            if (sigTarget) record(node.expression, sigTarget)
+            const sigHit = sig?.declaration ? this.resolveDeprecatedDecl(sig.declaration, true) : undefined
+            if (sigHit) record(node.expression, sigHit)
             if (ts.isPropertyAccessExpression(node.expression)) visit(node.expression.expression)
             else if (!ts.isIdentifier(node.expression)) visit(node.expression)
           }
@@ -1327,16 +1808,16 @@ class Extractor {
         if (ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node)) {
           const callee = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression
           const sig = this.checker.getResolvedSignature(node)
-          const sigTarget = sig?.declaration ? this.resolveDeprecatedDecl(sig.declaration, true) : undefined
-          if (sigTarget) record(callee, sigTarget)
+          const sigHit = sig?.declaration ? this.resolveDeprecatedDecl(sig.declaration, true) : undefined
+          if (sigHit) record(callee, sigHit)
           ts.forEachChild(node, visit)
           return
         }
 
         if (ts.isQualifiedName(node)) {
-          const target = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.right))
-          if (target) {
-            record(node.right, target)
+          const hit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.right))
+          if (hit) {
+            record(node.right, hit)
             return
           }
           visit(node.left)
@@ -1344,12 +1825,12 @@ class Extractor {
         }
 
         if (ts.isPropertyAccessExpression(node)) {
-          const nameTarget = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.name))
-          if (nameTarget) record(node.name, nameTarget)
-          if (nameTarget && (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
+          const nameHit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node.name))
+          if (nameHit) record(node.name, nameHit)
+          if (nameHit && (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
             const exprNode = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression
-            const exprTarget = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(exprNode))
-            if (exprTarget && (nameTarget.startsWith(`${exprTarget}.`) || nameTarget.startsWith(`${exprTarget}#`))) {
+            const exprHit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(exprNode))
+            if (exprHit && (nameHit.target.startsWith(`${exprHit.target}.`) || nameHit.target.startsWith(`${exprHit.target}#`))) {
               if (ts.isPropertyAccessExpression(node.expression)) visit(node.expression.expression)
               return
             }
@@ -1361,8 +1842,8 @@ class Extractor {
         if (ts.isElementAccessExpression(node)) {
           if (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) {
             const objType = this.checker.getTypeAtLocation(node.expression)
-            const target = this.resolveDeprecatedProperty(objType, node.argumentExpression.text)
-            if (target) record(node, target)
+            const hit = this.resolveDeprecatedProperty(objType, node.argumentExpression.text)
+            if (hit) record(node, hit)
           }
           visit(node.expression)
           visit(node.argumentExpression)
@@ -1375,8 +1856,8 @@ class Extractor {
             ? nameNode.text
             : undefined
           if (propName) {
-            const target = this.resolveDeprecatedProperty(this.checker.getTypeAtLocation(node.parent), propName)
-            if (target) record(nameNode, target)
+            const hit = this.resolveDeprecatedProperty(this.checker.getTypeAtLocation(node.parent), propName)
+            if (hit) record(nameNode, hit)
           }
           ts.forEachChild(node, visit)
           return
@@ -1390,12 +1871,12 @@ class Extractor {
             ? node.name.text
             : undefined
           if (propName) {
-            const target = this.resolveDeprecatedProperty(this.checker.getContextualType(node.parent), propName)
-            if (target) record(node.name, target)
+            const hit = this.resolveDeprecatedProperty(this.checker.getContextualType(node.parent), propName)
+            if (hit) record(node.name, hit)
           }
           if (ts.isShorthandPropertyAssignment(node)) {
-            const valueTarget = this.resolveDeprecatedSymbol(this.checker.getShorthandAssignmentValueSymbol(node))
-            if (valueTarget) record(node.name, valueTarget)
+            const valueHit = this.resolveDeprecatedSymbol(this.checker.getShorthandAssignmentValueSymbol(node))
+            if (valueHit) record(node.name, valueHit)
           }
           ts.forEachChild(node, visit)
           return
@@ -1403,8 +1884,8 @@ class Extractor {
 
         if (ts.isIdentifier(node)) {
           if (!this.isNonUsageIdentifier(node)) {
-            const target = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node))
-            if (target) record(node, target)
+            const hit = this.resolveDeprecatedSymbol(this.checker.getSymbolAtLocation(node))
+            if (hit) record(node, hit)
           }
           return
         }
@@ -1568,14 +2049,14 @@ export function extract(options: ExtractOptions): Catalog {
   const program = typescript.createProgram(rootNames, getCompilerOptions(typescript, root, packages))
   const extractor = new Extractor(typescript, root, program)
   const entries = extractor.run(packages)
-  const privateAccesses = extractor.findPrivateAccesses(packages)
+  const internalAccesses = extractor.findInternalAccesses(packages)
   const deprecatedUsages = extractor.findDeprecatedUsages(packages)
   const directives = extractor.findDirectives(packages)
   return {
     schemaVersion: SCHEMA_VERSION,
     typescript: typescript.version,
     entries,
-    ...(privateAccesses.length ? { privateAccesses } : {}),
+    ...(internalAccesses.length ? { internalAccesses } : {}),
     ...(deprecatedUsages.length ? { deprecatedUsages } : {}),
     ...(directives.length ? { directives } : {}),
   }
