@@ -129,9 +129,12 @@ Checks run on non-inherited entries:
 - `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, and members on `Context` and `Events`) must carry JSDoc prose, `@see` or `@deprecated` (on the first public overload for overloaded declarations). Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, and constructors.
 - `invalid-tag-position`: modifier tags (`@experimental`, `@internal`) must not carry trailing text; place summary prose before the tag.
 - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
-- `invalid-event-mode`: every non-internal event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
+- `invalid-event-mode`: every event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be exported (at least via `export type`) from that package.
 - `cross-package-private`: workspace packages must not access `private` members of classes declared in another workspace package via bracket notation (`obj['prop']`).
+- `mutable-array-param`: callables (functions, methods, constructors and call/construct signatures, including `@internal` entries) must use readonly array types (`readonly T[]` or `ReadonlyArray<T>`) rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters. Exempt: rest parameters (`...args: T[]`) and parameters directly mutated in the implementation body (via mutating array methods or element/`length` writes).
+- `deprecated-usage`: non-deprecated workspace source code must not access workspace-declared `@deprecated` APIs. Usages inside `@deprecated` declarations are exempt.
+- `redundant-public`: class members (and constructor parameter properties that already carry `readonly` or `override`) must omit the redundant `public` modifier. Plain `public` constructor parameter properties (`constructor(public x: T)`) are exempt.
 
 Given a base catalog, an issue is exempt if the base catalog reports the same issue for the same entry.
 

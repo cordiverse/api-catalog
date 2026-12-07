@@ -1,4 +1,4 @@
-import type { ApiEntry, ApiKind, Catalog, EventMode, PrivateAccess } from './types.ts'
+import type { ApiEntry, ApiKind, Catalog, DeprecatedUsage, EventMode, PrivateAccess } from './types.ts'
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
@@ -9,6 +9,9 @@ export type CheckRule =
   | 'invalid-event-mode'
   | 'forgotten-export'
   | 'cross-package-private'
+  | 'mutable-array-param'
+  | 'deprecated-usage'
+  | 'redundant-public'
 
 /** A violation found by {@link check}. */
 export interface CheckIssue {
@@ -76,6 +79,14 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     add('forgotten-export', `${entry.kind} ${entry.id} references unexported symbol "${name}".`, name)
   }
 
+  for (const param of entry.mutableArrayParams ?? []) {
+    add('mutable-array-param', `${entry.kind} ${entry.id} has mutable array parameter "${param}"; use a readonly array type instead.`, param)
+  }
+
+  if (entry.redundantPublic) {
+    add('redundant-public', `${entry.kind} ${entry.id} has a redundant "public" modifier.`)
+  }
+
   return issues
 }
 
@@ -90,6 +101,17 @@ function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
   }
 }
 
+function getDeprecatedUsageIssue(usage: DeprecatedUsage): RawIssue {
+  return {
+    rule: 'deprecated-usage',
+    id: usage.target,
+    file: usage.file,
+    line: usage.line,
+    message: `usage of deprecated API ${usage.target} in ${usage.sourcePackage}.`,
+    key: `${usage.file}\0deprecated-usage\0${usage.target}`,
+  }
+}
+
 /**
  * Check a catalog against the API annotation and export rules:
  *
@@ -100,6 +122,9 @@ function getPrivateAccessIssue(access: PrivateAccess): RawIssue {
  * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported.
  * - `cross-package-private`: workspace packages must not access `private` members of another workspace package via bracket notation.
+ * - `mutable-array-param`: callables must use readonly array types rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters unless mutated directly in the implementation body.
+ * - `deprecated-usage`: non-deprecated workspace source code must not access workspace `@deprecated` APIs.
+ * - `redundant-public`: class members (and constructor parameter properties that already carry `readonly` or `override`) must omit the redundant `public` modifier.
  *
  * When a base catalog is given, an issue is exempt if the base catalog reports
  * the same issue for the same entry or file/target.
@@ -113,6 +138,9 @@ export function check(head: Catalog, base?: Catalog): CheckIssue[] {
     for (const access of base.privateAccesses ?? []) {
       baseKeys.add(getPrivateAccessIssue(access).key)
     }
+    for (const usage of base.deprecatedUsages ?? []) {
+      baseKeys.add(getDeprecatedUsageIssue(usage).key)
+    }
   }
   const issues: CheckIssue[] = []
   for (const entry of head.entries) {
@@ -123,6 +151,11 @@ export function check(head: Catalog, base?: Catalog): CheckIssue[] {
   }
   for (const access of head.privateAccesses ?? []) {
     const { key, ...issue } = getPrivateAccessIssue(access)
+    if (baseKeys.has(key)) continue
+    issues.push(issue)
+  }
+  for (const usage of head.deprecatedUsages ?? []) {
+    const { key, ...issue } = getDeprecatedUsageIssue(usage)
     if (baseKeys.has(key)) continue
     issues.push(issue)
   }

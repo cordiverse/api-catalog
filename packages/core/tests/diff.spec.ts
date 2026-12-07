@@ -341,11 +341,17 @@ describe('check', () => {
              * @mode waterfall
              */
             'bad/waterfall'(id: string): void
+            /**
+             * Internal event still requires mode.
+             * @internal
+             */
+            'bad/internal'(id: string): void
           }
         `,
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
+      ['foo:Events#"bad/internal"', 'invalid-event-mode'],
       ['foo:Events#"bad/missing"', 'invalid-event-mode'],
       ['foo:Events#"bad/next"', 'invalid-event-mode'],
       ['foo:Events#"bad/value"', 'invalid-event-mode'],
@@ -485,6 +491,334 @@ describe('check', () => {
     })
     expect(check(head).map(issue => [issue.id, issue.rule])).toEqual([
       ['foo:Merged#undocumented', 'missing-jsdoc'],
+    ])
+  })
+
+  it('reports mutable array types on top-level non-rest parameters unless directly mutated', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          export interface Opts { items: string[] }
+          export interface Callable {
+            (values: string[]): void
+            new (items: Array<number>): object
+          }
+          /** Functions. */
+          export function badArray(items: string[]): void {}
+          /** Array generic. */
+          export function badGeneric(items: Array<number>): void {}
+          /** Union and optional. */
+          export function badUnion(a?: (string[]) | string, b: number | Array<string> = 1): void {}
+          /** Inferred default array. */
+          export function badInferred(items = ['a']): void {}
+          /** Shadowed inner array mutation does not exempt the parameter. */
+          export function badShadowed(items: string[]): void {
+            const fn = () => {
+              const items: string[] = []
+              items.push('x')
+            }
+            void [items, fn]
+          }
+          /** Rest parameter is exempt. */
+          export function okRest(...args: string[]): void {
+            void args
+          }
+          /** Directly mutated parameters are exempt. */
+          export function okMutated(a: string[], b: number[], c: string[], d: (string | undefined)[]): void {
+            a.push('x')
+            b[0] = 1
+            c.length = 0
+            delete d[0]
+          }
+          /** Overloaded function checks implementation body for direct mutation. */
+          export function okOverloadMutated(items: string[]): void
+          export function okOverloadMutated(items: number[]): void
+          export function okOverloadMutated(items: (string | number)[]) {
+            items.splice(0, 1)
+          }
+          /** Readonly forms and non-top-level arrays are allowed. */
+          export function ok(
+            a: readonly string[],
+            b: ReadonlyArray<number>,
+            c: Readonly<string[]>,
+            d: Opts,
+            e: { nested: string[] },
+            f: (cbItems: string[]) => void,
+            g: [string, number],
+            ...rest: readonly string[]
+          ): void {}
+          /**
+           * Internal callable is also checked when not mutated.
+           * @internal
+           */
+          export function internalReadOnly(items: string[]): void {
+            void items.length
+          }
+          /**
+           * Internal callable mutating in place is exempt.
+           * @internal
+           */
+          export function internalMutate(items: string[]): void {
+            items.sort()
+          }
+          /** Overloaded function ignores implementation signature. */
+          export function overloaded(items: readonly string[]): void
+          export function overloaded(items: string[]) {}
+          /** Service class. */
+          export class Service {
+            constructor(public items: string[]) {}
+            /** Method. */
+            run(this: Service, list: number[]): void {}
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'mutable-array-param').map(issue => [issue.id, issue.message]).sort()).toEqual([
+      ['foo:Callable#()', 'signature foo:Callable#() has mutable array parameter "values"; use a readonly array type instead.'],
+      ['foo:Callable#new()', 'signature foo:Callable#new() has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:Service#constructor', 'constructor foo:Service#constructor has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:Service#run', 'method foo:Service#run has mutable array parameter "list"; use a readonly array type instead.'],
+      ['foo:badArray', 'function foo:badArray has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:badGeneric', 'function foo:badGeneric has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:badInferred', 'function foo:badInferred has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:badShadowed', 'function foo:badShadowed has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:badUnion', 'function foo:badUnion has mutable array parameter "a"; use a readonly array type instead.'],
+      ['foo:badUnion', 'function foo:badUnion has mutable array parameter "b"; use a readonly array type instead.'],
+      ['foo:internalReadOnly', 'function foo:internalReadOnly has mutable array parameter "items"; use a readonly array type instead.'],
+    ])
+  })
+
+  it('reports redundant public modifiers on class members and readonly/override constructor parameter properties', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** Base class. */
+          export class Base {
+            /** Base field. */
+            x = 1
+          }
+          /** Class. */
+          export class Existing {
+            /** Existing violation. */
+            public oldField = 1
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** Base class. */
+          export class Base {
+            /** Base field. */
+            x = 1
+          }
+          /** Class. */
+          export class Existing extends Base {
+            public constructor(
+              /** Plain public param property is required. */
+              public okParam: number,
+              /** Readonly alone is sufficient. */
+              readonly okReadonly: number,
+              /** Redundant public with readonly. */
+              public readonly badReadonly: number,
+              /** Redundant public with override. */
+              public override x: number,
+            ) {
+              super()
+            }
+            /** Existing violation. */
+            public oldField = 1
+            /** Redundant public field. */
+            public newField = 2
+            /** Redundant public static. */
+            public static version = 1
+            /** Redundant public method. */
+            public method(): void {}
+            /** Redundant public accessor. */
+            public get value(): number { return 1 }
+            /** Redundant public on overload implementation. */
+            overloaded(v: string): void
+            public overloaded(v: any) {}
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'redundant-public').map(issue => issue.id).sort()).toEqual([
+      'foo:Existing#badReadonly',
+      'foo:Existing#constructor',
+      'foo:Existing#method',
+      'foo:Existing#newField',
+      'foo:Existing#oldField',
+      'foo:Existing#overloaded',
+      'foo:Existing#value',
+      'foo:Existing#x',
+      'foo:Existing.version',
+    ])
+    expect(check(head, base).filter(issue => issue.rule === 'redundant-public').map(issue => issue.id).sort()).toEqual([
+      'foo:Existing#badReadonly',
+      'foo:Existing#constructor',
+      'foo:Existing#method',
+      'foo:Existing#newField',
+      'foo:Existing#overloaded',
+      'foo:Existing#value',
+      'foo:Existing#x',
+      'foo:Existing.version',
+    ])
+  })
+
+  it('reports non-deprecated workspace usages of workspace @deprecated APIs and exempts deprecated scopes', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** @deprecated Use newFn. */
+          export function oldFn(): number { return 1 }
+          /** Existing caller. */
+          export function existingCaller(): number {
+            return oldFn()
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { oldFn } from 'foo'
+          /** Existing cross-package caller. */
+          export function existingCross(): number {
+            return oldFn()
+          }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** @deprecated Use newFn. */
+          export function oldFn(): number { return 1 }
+          /** @deprecated Old value. */
+          export const oldVal = 42
+          /** @deprecated Old class. */
+          export class OldClass {
+            /** Static helper. */
+            static helper(): void {}
+          }
+          /** Class with deprecated constructor. */
+          export class LegacyCtor {
+            /** @deprecated */
+            constructor() {}
+          }
+          /** Enum with deprecated member. */
+          export enum Mode {
+            Active = 1,
+            /** @deprecated */
+            Legacy = 2,
+          }
+          /** @deprecated Old namespace. */
+          export namespace OldNs {
+            export interface Item { id: string }
+          }
+          export interface Opts {
+            /** @deprecated */
+            legacy?: boolean
+          }
+          export type TypeOpts = {
+            /** @deprecated */
+            oldFlag?: boolean
+          }
+          /** Overloaded with one deprecated overload. */
+          export function mixed(x: string): void
+          /** @deprecated Pass a string instead. */
+          export function mixed(x: number): void
+          export function mixed(x: string | number) {}
+          /** All-deprecated overloaded method container. */
+          export class Service {
+            /** @deprecated */
+            legacy(x: string): void
+            legacy(x: any) {
+              // Inside deprecated method implementation: exempt.
+              oldFn()
+            }
+          }
+          /**
+           * Wrapper still deprecated: exempt.
+           * @deprecated
+           */
+          export function deprecatedWrapper(): number {
+            const c = new OldClass()
+            void c
+            return oldFn()
+          }
+          /**
+           * JSDoc reference to {@link oldFn} is exempt.
+           * @see oldFn
+           */
+          export function okCaller(opts: Opts): void {
+            mixed('ok')
+            void Mode.Active
+            void opts
+          }
+          /** Existing caller shifted down. */
+          export function existingCaller(): number {
+            return oldFn()
+          }
+          /** New same-package usages. */
+          export function badSamePkg(opts: Opts, topts: TypeOpts, item: OldNs.Item): void {
+            void new OldClass()
+            void new LegacyCtor()
+            OldClass.helper()
+            void Mode.Legacy
+            mixed(123)
+            const { legacy } = opts
+            const x: Opts = { legacy: true }
+            const y = { oldVal }
+            void [legacy, x, y, topts.oldFlag, item]
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { oldFn, Service } from 'foo'
+          export { oldFn } from 'foo'
+          /** Existing cross-package caller shifted down. */
+          export function existingCross(): number {
+            return oldFn()
+          }
+          /** New cross-package usage. */
+          export function badCross(svc: Service): void {
+            svc.legacy('a')
+            svc['legacy']('b')
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'deprecated-usage').map(issue => [issue.file, issue.id]).sort()).toEqual([
+      ['packages/bar/src/index.ts', 'foo:Service#legacy'],
+      ['packages/bar/src/index.ts', 'foo:Service#legacy'],
+      ['packages/bar/src/index.ts', 'foo:oldFn'],
+      ['packages/foo/src/index.ts', 'foo:LegacyCtor#constructor'],
+      ['packages/foo/src/index.ts', 'foo:Mode.Legacy'],
+      ['packages/foo/src/index.ts', 'foo:OldClass'],
+      ['packages/foo/src/index.ts', 'foo:OldClass.helper'],
+      ['packages/foo/src/index.ts', 'foo:OldNs.Item'],
+      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/foo/src/index.ts', 'foo:TypeOpts#oldFlag'],
+      ['packages/foo/src/index.ts', 'foo:mixed'],
+      ['packages/foo/src/index.ts', 'foo:oldFn'],
+      ['packages/foo/src/index.ts', 'foo:oldVal'],
+    ])
+    expect(check(head, base).filter(issue => issue.rule === 'deprecated-usage').map(issue => [issue.file, issue.id]).sort()).toEqual([
+      ['packages/bar/src/index.ts', 'foo:Service#legacy'],
+      ['packages/bar/src/index.ts', 'foo:Service#legacy'],
+      ['packages/foo/src/index.ts', 'foo:LegacyCtor#constructor'],
+      ['packages/foo/src/index.ts', 'foo:Mode.Legacy'],
+      ['packages/foo/src/index.ts', 'foo:OldClass'],
+      ['packages/foo/src/index.ts', 'foo:OldClass.helper'],
+      ['packages/foo/src/index.ts', 'foo:OldNs.Item'],
+      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/foo/src/index.ts', 'foo:Opts#legacy'],
+      ['packages/foo/src/index.ts', 'foo:TypeOpts#oldFlag'],
+      ['packages/foo/src/index.ts', 'foo:mixed'],
+      ['packages/foo/src/index.ts', 'foo:oldVal'],
     ])
   })
 })

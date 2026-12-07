@@ -85,6 +85,10 @@ export interface ApiEntry {
   jsdoc?: JsDocMeta
   /** Unexported same-package symbols referenced by this entry's public signature. */
   forgottenExports?: string[]
+  /** Top-level parameters with mutable array types (`T[]` or `Array<T>`). */
+  mutableArrayParams?: string[]
+  /** Whether this class member carries a redundant `public` modifier. */
+  redundantPublic?: boolean
 }
 
 /** A cross-package bracket access to a `private` member declared in another workspace package. */
@@ -101,6 +105,18 @@ export interface PrivateAccess {
   line: number
 }
 
+/** A usage of a workspace-declared `@deprecated` API in non-deprecated workspace source code. */
+export interface DeprecatedUsage {
+  /** The identifier of the deprecated API, such as `cordis:Fiber#await`. */
+  target: string
+  /** The workspace package performing the usage. */
+  sourcePackage: string
+  /** The source file where the usage occurs, relative to the workspace root. */
+  file: string
+  /** The 1-based line where the usage occurs. */
+  line: number
+}
+
 /** The API entries of a workspace. */
 export interface Catalog {
   /** The version of the catalog format. */
@@ -111,4 +127,6 @@ export interface Catalog {
   entries: ApiEntry[]
   /** Cross-package bracket accesses to `private` members, sorted by location. */
   privateAccesses?: PrivateAccess[]
+  /** Usages of workspace `@deprecated` APIs in non-deprecated source code, sorted by location. */
+  deprecatedUsages?: DeprecatedUsage[]
 }

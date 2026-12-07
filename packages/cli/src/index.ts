@@ -292,7 +292,7 @@ export async function runComment(options: CommentOptions): Promise<CommentResult
 }
 
 /** Run the command line interface and resolve to the exit code. */
-export async function main(argv: string[]): Promise<number> {
+export async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv
   const { values: options, positionals } = parseArgs({
     args: rest,
