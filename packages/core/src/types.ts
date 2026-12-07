@@ -117,6 +117,22 @@ export interface DeprecatedUsage {
   line: number
 }
 
+/** A `// api-catalog:` directive comment extracted from workspace source code. */
+export interface Directive {
+  /** The source file containing the directive, relative to the workspace root. */
+  file: string
+  /** The 1-based line of the directive comment. */
+  line: number
+  /** The 1-based line of the next non-comment code token targeted by the directive, if any. */
+  targetLine?: number
+  /** The directive modifier, when syntactically valid. */
+  kind?: 'allow' | 'expect'
+  /** The rule names listed in the directive, when syntactically valid. */
+  rules?: string[]
+  /** The raw text after `// api-catalog:`, recorded when the directive is malformed. */
+  raw?: string
+}
+
 /** The API entries of a workspace. */
 export interface Catalog {
   /** The version of the catalog format. */
@@ -129,4 +145,6 @@ export interface Catalog {
   privateAccesses?: PrivateAccess[]
   /** Usages of workspace `@deprecated` APIs in non-deprecated source code, sorted by location. */
   deprecatedUsages?: DeprecatedUsage[]
+  /** `// api-catalog:` directive comments found in workspace source files, sorted by location. */
+  directives?: Directive[]
 }

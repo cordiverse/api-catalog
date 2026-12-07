@@ -3,7 +3,7 @@ import type { CatalogDiff, ChangeNature, ModifiedEntry } from './diff.ts'
 import type { ApiEntry, Stability } from './types.ts'
 
 /** The marker that identifies a report comment. */
-export const REPORT_MARKER = '<!-- cordis-api-catalog -->'
+export const REPORT_MARKER = '<!-- api-catalog -->'
 
 /** Options of {@link render}. */
 export interface RenderOptions {

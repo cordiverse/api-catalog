@@ -135,6 +135,24 @@ Checks run on non-inherited entries:
 - `mutable-array-param`: callables (functions, methods, constructors and call/construct signatures, including `@internal` entries) must use readonly array types (`readonly T[]` or `ReadonlyArray<T>`) rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters. Exempt: rest parameters (`...args: T[]`) and parameters directly mutated in the implementation body (via mutating array methods or element/`length` writes).
 - `deprecated-usage`: non-deprecated workspace source code must not access workspace-declared `@deprecated` APIs. Usages inside `@deprecated` declarations are exempt.
 - `redundant-public`: class members (and constructor parameter properties that already carry `readonly` or `override`) must omit the redundant `public` modifier. Plain `public` constructor parameter properties (`constructor(public x: T)`) are exempt.
+- `invalid-directive`: `// api-catalog:` directive comments must have valid syntax, known rule names and a following code line.
+- `unfulfilled-expect`: `// api-catalog: expect(...)` directives must match an issue of each listed rule on the targeted code line.
+
+### Directives
+
+Line comments starting with `// api-catalog:` apply to the next non-comment code line (skipping blank lines and comments, including JSDoc blocks):
+
+```ts
+// api-catalog: allow(mutable-array-param) -- mutated in helper
+export function helper(items: string[]): void {}
+
+// api-catalog: expect(deprecated-usage) -- compatibility shim
+return this.await()
+```
+
+- `allow(rule1, rule2)`: suppresses matching issues on the target line and stays silent if a rule is not triggered.
+- `expect(rule1, rule2)`: suppresses matching issues on the target line and reports `unfulfilled-expect` if any listed rule is not triggered.
+- Optional justification text may follow `--`.
 
 Given a base catalog, an issue is exempt if the base catalog reports the same issue for the same entry.
 

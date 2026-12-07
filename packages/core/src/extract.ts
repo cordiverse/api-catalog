@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiKind, type Catalog, type DeprecatedUsage, type JsDocMeta, type PrivateAccess, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiKind, type Catalog, type DeprecatedUsage, type Directive, type JsDocMeta, type PrivateAccess, SCHEMA_VERSION, type Stability } from './types.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
 /** Options of {@link extract}. */
@@ -23,6 +23,8 @@ const STABILITY_TAGS = ['internal', 'deprecated', 'experimental'] as const
 const MODIFIER_TAGS = new Set(['experimental', 'internal'])
 const PROTOCOL_SYMBOL_RE = /^\[(Symbol\.|(?:Service|symbols)\.(?:init|invoke|metadata)\]$)/
 const MUTATING_ARRAY_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
+const DIRECTIVE_PREFIX_RE = /^\/\/\s*api-catalog:(.*)$/
+const DIRECTIVE_BODY_RE = /^(allow|expect)\(([^)]*)\)(?:\s+--(?:\s+.*)?)?$/
 
 class Extractor {
   private checker: ts.TypeChecker
@@ -1416,6 +1418,106 @@ class Extractor {
     return result.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.target.localeCompare(b.target))
   }
 
+  findDirectives(packages: WorkspacePackage[]): Directive[] {
+    const { ts } = this
+    const sorted = [...packages].sort((a, b) => b.dir.length - a.dir.length)
+    const findPackage = (fileName: string) => {
+      for (const pkg of sorted) {
+        if (this.isInPackageFile(fileName, pkg)) return pkg
+      }
+    }
+
+    const result: Directive[] = []
+    for (const sourceFile of this.program.getSourceFiles()) {
+      if (sourceFile.isDeclarationFile) continue
+      if (!findPackage(sourceFile.fileName)) continue
+
+      const text = sourceFile.text
+      const relFile = relative(this.root, sourceFile.fileName).split(sep).join('/')
+      const commentsByPos = new Map<number, ts.CommentRange>()
+      const tokenStarts: number[] = []
+
+      const collectComments = (ranges: ts.CommentRange[] | undefined) => {
+        if (!ranges) return
+        for (const range of ranges) {
+          if (range.kind === ts.SyntaxKind.SingleLineCommentTrivia && !commentsByPos.has(range.pos)) {
+            commentsByPos.set(range.pos, range)
+          }
+        }
+      }
+
+      const walk = (node: ts.Node) => {
+        if (ts.isJSDoc(node)) return
+        if (node.kind === ts.SyntaxKind.EndOfFileToken) {
+          collectComments(ts.getLeadingCommentRanges(text, node.pos))
+          return
+        }
+        if (node.kind === ts.SyntaxKind.SyntaxList || node.getChildCount(sourceFile) > 0) {
+          for (const child of node.getChildren(sourceFile)) walk(child)
+          return
+        }
+        collectComments(ts.getLeadingCommentRanges(text, node.pos))
+        collectComments(ts.getTrailingCommentRanges(text, node.end))
+        const start = node.getStart(sourceFile)
+        if (start < node.end) tokenStarts.push(start)
+      }
+
+      walk(sourceFile)
+      if (!commentsByPos.size) continue
+
+      const comments = [...commentsByPos.values()].sort((a, b) => a.pos - b.pos)
+      for (const comment of comments) {
+        const rawComment = text.slice(comment.pos, comment.end)
+        const prefixMatch = DIRECTIVE_PREFIX_RE.exec(rawComment)
+        if (!prefixMatch) continue
+        const body = prefixMatch[1].trim()
+        const line = sourceFile.getLineAndCharacterOfPosition(comment.pos).line + 1
+
+        let lo = 0
+        let hi = tokenStarts.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (tokenStarts[mid] < comment.end) lo = mid + 1
+          else hi = mid
+        }
+        const targetLine = lo < tokenStarts.length
+          ? sourceFile.getLineAndCharacterOfPosition(tokenStarts[lo]).line + 1
+          : undefined
+
+        const bodyMatch = DIRECTIVE_BODY_RE.exec(body)
+        if (!bodyMatch) {
+          result.push({
+            file: relFile,
+            line,
+            ...(targetLine !== undefined ? { targetLine } : {}),
+            raw: body,
+          })
+          continue
+        }
+        const kind = bodyMatch[1] as 'allow' | 'expect'
+        const rules = bodyMatch[2].split(',').map(part => part.trim())
+        if (!rules.length || rules.some(rule => !rule)) {
+          result.push({
+            file: relFile,
+            line,
+            ...(targetLine !== undefined ? { targetLine } : {}),
+            raw: body,
+          })
+          continue
+        }
+        result.push({
+          file: relFile,
+          line,
+          ...(targetLine !== undefined ? { targetLine } : {}),
+          kind,
+          rules,
+        })
+      }
+    }
+
+    return result.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+  }
+
   private isAmbientModuleMember(decl: ts.Declaration): boolean {
     let node: ts.Node | undefined = decl.parent
     while (node) {
@@ -1468,11 +1570,13 @@ export function extract(options: ExtractOptions): Catalog {
   const entries = extractor.run(packages)
   const privateAccesses = extractor.findPrivateAccesses(packages)
   const deprecatedUsages = extractor.findDeprecatedUsages(packages)
+  const directives = extractor.findDirectives(packages)
   return {
     schemaVersion: SCHEMA_VERSION,
     typescript: typescript.version,
     entries,
     ...(privateAccesses.length ? { privateAccesses } : {}),
     ...(deprecatedUsages.length ? { deprecatedUsages } : {}),
+    ...(directives.length ? { directives } : {}),
   }
 }

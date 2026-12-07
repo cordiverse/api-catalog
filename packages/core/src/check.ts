@@ -1,7 +1,7 @@
 import type { ApiEntry, ApiKind, Catalog, DeprecatedUsage, EventMode, PrivateAccess } from './types.ts'
 
-/** The rule violated by a {@link CheckIssue}. */
-export type CheckRule =
+/** A check rule that can be targeted by `// api-catalog:` directives. */
+export type SuppressibleCheckRule =
   | 'exposed-underscore'
   | 'missing-jsdoc'
   | 'invalid-tag-position'
@@ -12,6 +12,12 @@ export type CheckRule =
   | 'mutable-array-param'
   | 'deprecated-usage'
   | 'redundant-public'
+
+/** The rule violated by a {@link CheckIssue}. */
+export type CheckRule =
+  | SuppressibleCheckRule
+  | 'invalid-directive'
+  | 'unfulfilled-expect'
 
 /** A violation found by {@link check}. */
 export interface CheckIssue {
@@ -31,6 +37,18 @@ export interface CheckIssue {
 
 const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
 const EVENT_MODES = new Set<string>(['emit', 'parallel', 'serial', 'bail', 'waterfall'] satisfies EventMode[])
+const SUPPRESSIBLE_RULES = new Set<string>([
+  'exposed-underscore',
+  'missing-jsdoc',
+  'invalid-tag-position',
+  'redundant-jsdoc-type',
+  'invalid-event-mode',
+  'forgotten-export',
+  'cross-package-private',
+  'mutable-array-param',
+  'deprecated-usage',
+  'redundant-public',
+] satisfies SuppressibleCheckRule[])
 
 interface RawIssue extends CheckIssue {
   key: string
@@ -112,6 +130,100 @@ function getDeprecatedUsageIssue(usage: DeprecatedUsage): RawIssue {
   }
 }
 
+function evaluateCatalog(catalog: Catalog): RawIssue[] {
+  const raw: RawIssue[] = []
+  const entryByLine = new Map<string, ApiEntry>()
+  for (const entry of catalog.entries) {
+    if (!entry.inherited) {
+      const locKey = `${entry.file}\0${entry.line}`
+      if (!entryByLine.has(locKey)) entryByLine.set(locKey, entry)
+    }
+    raw.push(...getEntryIssues(entry))
+  }
+  for (const access of catalog.privateAccesses ?? []) {
+    raw.push(getPrivateAccessIssue(access))
+  }
+  for (const usage of catalog.deprecatedUsages ?? []) {
+    raw.push(getDeprecatedUsageIssue(usage))
+  }
+
+  const directives = catalog.directives
+  if (!directives?.length) return raw
+
+  const matchedRuleLocations = new Set<string>()
+  for (const issue of raw) {
+    matchedRuleLocations.add(`${issue.file}\0${issue.line}\0${issue.rule}`)
+  }
+
+  const suppressed = new Set<string>()
+  const directiveIssues: RawIssue[] = []
+
+  for (const directive of directives) {
+    if (!directive.kind || !directive.rules) {
+      directiveIssues.push({
+        rule: 'invalid-directive',
+        id: 'api-catalog',
+        file: directive.file,
+        line: directive.line,
+        message: `invalid api-catalog directive "${directive.raw ?? ''}"; expected allow(...) or expect(...).`,
+        key: `${directive.file}\0invalid-directive\0${directive.raw ?? ''}`,
+      })
+      continue
+    }
+
+    const validRules: string[] = []
+    for (const rule of directive.rules) {
+      if (!SUPPRESSIBLE_RULES.has(rule)) {
+        directiveIssues.push({
+          rule: 'invalid-directive',
+          id: 'api-catalog',
+          file: directive.file,
+          line: directive.line,
+          message: `unknown rule "${rule}" in api-catalog directive.`,
+          key: `${directive.file}\0invalid-directive\0unknown:${rule}`,
+        })
+      } else {
+        validRules.push(rule)
+      }
+    }
+
+    if (directive.targetLine === undefined) {
+      directiveIssues.push({
+        rule: 'invalid-directive',
+        id: 'api-catalog',
+        file: directive.file,
+        line: directive.line,
+        message: 'api-catalog directive has no following code line.',
+        key: `${directive.file}\0invalid-directive\0eof`,
+      })
+      continue
+    }
+
+    const entryAtTarget = entryByLine.get(`${directive.file}\0${directive.targetLine}`)
+    for (const rule of validRules) {
+      const targetKey = `${directive.file}\0${directive.targetLine}\0${rule}`
+      suppressed.add(targetKey)
+      if (directive.kind === 'expect' && !matchedRuleLocations.has(targetKey)) {
+        const targetId = entryAtTarget?.id ?? `expect(${rule})`
+        directiveIssues.push({
+          rule: 'unfulfilled-expect',
+          id: targetId,
+          file: directive.file,
+          line: directive.line,
+          ...(entryAtTarget ? { entry: entryAtTarget } : {}),
+          message: `expected rule "${rule}" on line ${directive.targetLine} was not triggered.`,
+          key: `${entryAtTarget ? entryAtTarget.id : `${directive.file}\0${directive.targetLine}`}\0unfulfilled-expect\0${rule}`,
+        })
+      }
+    }
+  }
+
+  return [
+    ...raw.filter(issue => !suppressed.has(`${issue.file}\0${issue.line}\0${issue.rule}`)),
+    ...directiveIssues,
+  ]
+}
+
 /**
  * Check a catalog against the API annotation and export rules:
  *
@@ -125,6 +237,8 @@ function getDeprecatedUsageIssue(usage: DeprecatedUsage): RawIssue {
  * - `mutable-array-param`: callables must use readonly array types rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters unless mutated directly in the implementation body.
  * - `deprecated-usage`: non-deprecated workspace source code must not access workspace `@deprecated` APIs.
  * - `redundant-public`: class members (and constructor parameter properties that already carry `readonly` or `override`) must omit the redundant `public` modifier.
+ * - `invalid-directive`: `// api-catalog:` directive comments must have valid syntax, known rule names and a following code line.
+ * - `unfulfilled-expect`: `// api-catalog: expect(...)` directives must match an issue of each listed rule on the targeted code line.
  *
  * When a base catalog is given, an issue is exempt if the base catalog reports
  * the same issue for the same entry or file/target.
@@ -132,30 +246,10 @@ function getDeprecatedUsageIssue(usage: DeprecatedUsage): RawIssue {
 export function check(head: Catalog, base?: Catalog): CheckIssue[] {
   const baseKeys = new Set<string>()
   if (base) {
-    for (const entry of base.entries) {
-      for (const issue of getEntryIssues(entry)) baseKeys.add(issue.key)
-    }
-    for (const access of base.privateAccesses ?? []) {
-      baseKeys.add(getPrivateAccessIssue(access).key)
-    }
-    for (const usage of base.deprecatedUsages ?? []) {
-      baseKeys.add(getDeprecatedUsageIssue(usage).key)
-    }
+    for (const issue of evaluateCatalog(base)) baseKeys.add(issue.key)
   }
   const issues: CheckIssue[] = []
-  for (const entry of head.entries) {
-    for (const { key, ...issue } of getEntryIssues(entry)) {
-      if (baseKeys.has(key)) continue
-      issues.push(issue)
-    }
-  }
-  for (const access of head.privateAccesses ?? []) {
-    const { key, ...issue } = getPrivateAccessIssue(access)
-    if (baseKeys.has(key)) continue
-    issues.push(issue)
-  }
-  for (const usage of head.deprecatedUsages ?? []) {
-    const { key, ...issue } = getDeprecatedUsageIssue(usage)
+  for (const { key, ...issue } of evaluateCatalog(head)) {
     if (baseKeys.has(key)) continue
     issues.push(issue)
   }

@@ -3,11 +3,11 @@ import { check, diff, render, REPORT_MARKER } from '../src/index.ts'
 import { catalog } from './utils.ts'
 
 describe('render', () => {
-  it('uses cordis-api-catalog marker with a trailing blank line and reports no changes for an empty diff', () => {
+  it('uses api-catalog marker with a trailing blank line and reports no changes for an empty diff', () => {
     const empty = { added: [], removed: [], modified: [] }
-    expect(REPORT_MARKER).toBe('<!-- cordis-api-catalog -->')
+    expect(REPORT_MARKER).toBe('<!-- api-catalog -->')
     expect(render(empty)).toBe([
-      '<!-- cordis-api-catalog -->',
+      '<!-- api-catalog -->',
       '',
       'No API changes.',
       '',
@@ -42,7 +42,7 @@ describe('render', () => {
     const output = render(diff(base, head))
 
     expect(output).toBe([
-      '<!-- cordis-api-catalog -->',
+      '<!-- api-catalog -->',
       '',
       '## `foo`',
       '',
@@ -92,7 +92,7 @@ describe('render', () => {
       },
     })
     expect(render(diff(base, head))).toBe([
-      '<!-- cordis-api-catalog -->',
+      '<!-- api-catalog -->',
       '',
       '## `foo`',
       '',
@@ -204,7 +204,7 @@ describe('render', () => {
     const output = render(diff(base, head))
 
     expect(output).toBe([
-      '<!-- cordis-api-catalog -->',
+      '<!-- api-catalog -->',
       '',
       '## `foo`',
       '',
@@ -309,7 +309,7 @@ describe('render', () => {
     })
 
     expect(render(diff(base, head))).toBe([
-      '<!-- cordis-api-catalog -->',
+      '<!-- api-catalog -->',
       '',
       '## `plugin`',
       '',

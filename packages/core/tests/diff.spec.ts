@@ -821,4 +821,115 @@ describe('check', () => {
       ['packages/foo/src/index.ts', 'foo:oldVal'],
     ])
   })
+
+  it('supports // api-catalog: allow() and expect() directives across comments and blank lines', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          // api-catalog explains its purpose without a colon (ignored)
+          /* // api-catalog: allow(unknown-block-comment) */
+
+          /** @deprecated Use newFn. */
+          export function oldFn(): number { return 1 }
+
+          // api-catalog: allow(mutable-array-param) -- placed above JSDoc and blank line
+
+          /** Documented function. */
+          export function aboveJsDoc(items: string[]): void { void items }
+
+          /** Documented function. */
+          // api-catalog: expect(mutable-array-param) -- placed below JSDoc
+          export function belowJsDoc(items: string[]): void { void items }
+
+          // api-catalog: allow(mutable-array-param) -- silent when rule is not triggered
+          /** Already readonly. */
+          export function unusedAllow(items: readonly string[]): void { void items }
+
+          // api-catalog: expect(mutable-array-param)
+          /** Unfulfilled expect. */
+          export function badExpect(items: readonly string[]): void { void items }
+
+          /** Stacked directives and expression-level directive. */
+          export class Svc {
+            // api-catalog: expect(redundant-public)
+            // api-catalog: expect(mutable-array-param)
+            /** Stacked method. */
+            public stacked(items: string[]): number {
+              const s = \`prefix \${items.length} // api-catalog: allow(bogus)\`
+              const re = /foo\\/\\/ api-catalog: allow(bogus)/
+              void [s, re]
+              // api-catalog: expect(deprecated-usage) -- compatibility shim
+              return oldFn()
+            }
+          }
+
+          // api-catalog: allow(mutable-array-param, unknown-rule)
+          /** Unknown rule alongside valid rule. */
+          export function partialInvalid(items: string[]): void { void items }
+
+          // api-catalog: allow()
+          /** Empty rule list. */
+          export function emptyRules(): void {}
+
+          // api-catalog: deny(mutable-array-param)
+          /** Invalid modifier. */
+          export function badModifier(): void {}
+
+          // api-catalog: allow(mutable-array-param) missing separator
+          /** Missing double dash before reason. */
+          export function badReason(): void {}
+
+          // api-catalog: allow(invalid-directive)
+          /** Meta-rule cannot be suppressed. */
+          export function metaRule(): void {}
+
+          // api-catalog: allow(mutable-array-param)
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
+      ['foo:badExpect', 'unfulfilled-expect', 'expected rule "mutable-array-param" on line 23 was not triggered.'],
+      ['api-catalog', 'invalid-directive', 'unknown rule "unknown-rule" in api-catalog directive.'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "allow()"; expected allow(...) or expect(...).'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "deny(mutable-array-param)"; expected allow(...) or expect(...).'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "allow(mutable-array-param) missing separator"; expected allow(...) or expect(...).'],
+      ['api-catalog', 'invalid-directive', 'unknown rule "invalid-directive" in api-catalog directive.'],
+      ['api-catalog', 'invalid-directive', 'api-catalog directive has no following code line.'],
+    ])
+  })
+
+  it('evaluates directives before comparing head against base', () => {
+    const base = catalog({
+      foo: {
+        'index.ts': `
+          /** Existing violation without directive. */
+          export function a(items: string[]): void { void items }
+          // api-catalog: expect(mutable-array-param)
+          /** Fulfilled expect in base. */
+          export function b(items: string[]): void { void items }
+          // api-catalog: allow(mutable-array-param)
+          /** Suppressed in base. */
+          export function c(items: string[]): void { void items }
+        `,
+      },
+    })
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          // api-catalog: expect(mutable-array-param)
+          /** Adding expect on pre-existing violation succeeds. */
+          export function a(items: string[]): void { void items }
+          // api-catalog: expect(mutable-array-param)
+          /** Fixing violation without removing expect fails. */
+          export function b(items: readonly string[]): void { void items }
+          /** Removing allow without fixing violation fails. */
+          export function c(items: string[]): void { void items }
+        `,
+      },
+    })
+    expect(check(head, base).map(issue => [issue.id, issue.rule]).sort()).toEqual([
+      ['foo:b', 'unfulfilled-expect'],
+      ['foo:c', 'mutable-array-param'],
+    ])
+  })
 })
