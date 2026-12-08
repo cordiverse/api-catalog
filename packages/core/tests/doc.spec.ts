@@ -1,0 +1,342 @@
+import { describe, expect, it } from 'vitest'
+import { createDocsCatalog, DOCS_SCHEMA_VERSION } from '../src/index.ts'
+import { catalog, entries } from './utils.ts'
+
+describe('doc', () => {
+  it('extracts the summary and block tags as Markdown', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Start a task.
+           *
+           * - \`immediate\`: run now;
+           *   continued item.
+           *
+           * @param name - the task name.
+           * @param options.timeout - the timeout in milliseconds,
+           *   spanning two lines.
+           * @returns a handle that stops the task.
+           * @throws an error if the task exists.
+           * @remarks
+           * ## Details
+           *
+           * More text.
+           * @experimental
+           */
+          export function start(name: string, options: { timeout?: number } = {}) {
+            return () => {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:start'].doc).toEqual({
+      summary: 'Start a task.\n\n- `immediate`: run now;\n  continued item.',
+      remarks: '## Details\n\nMore text.',
+      params: [
+        { name: 'name', text: 'the task name.' },
+        { name: 'options.timeout', text: 'the timeout in milliseconds,\n  spanning two lines.' },
+      ],
+      returns: 'a handle that stops the task.',
+      tags: [{ name: 'throws', text: 'an error if the task exists.' }],
+    })
+  })
+
+  it('extracts deprecation messages, examples and event modes', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface Events {
+            /**
+             * A task started.
+             * @mode emit
+             */
+            'task/start'(name: string): void
+          }
+
+          /** A runner. */
+          export class Runner {
+            /**
+             * Run the task.
+             * @deprecated Use {@link Runner.start} instead.
+             * @example
+             * \`\`\`ts
+             * runner.run({@link Runner})
+             *   .then(() => {})
+             * \`\`\`
+             * @example Second form
+             *     runner.run()
+             */
+            run() {}
+            /** Start the task. */
+            start() {}
+            /** @deprecated */
+            stop() {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:Events#"task/start"'].doc).toEqual({ summary: 'A task started.', mode: 'emit' })
+    expect(result['foo:Runner#run'].doc).toEqual({
+      summary: 'Run the task.',
+      deprecated: 'Use [`Runner.start`](api:foo:Runner#start) instead.',
+      examples: [
+        '```ts\nrunner.run({@link Runner})\n  .then(() => {})\n```',
+        'Second form\n    runner.run()',
+      ],
+    })
+    expect(result['foo:Runner#stop'].stability).toBe('deprecated')
+    expect(result['foo:Runner#stop'].doc).toBeUndefined()
+  })
+
+  it('resolves inline links and @see references to entries', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          import { helper } from './helper.ts'
+
+          /** The context. */
+          export class Context {
+            /** The registry. */
+            registry = 1
+            /** Static helper. */
+            static helper() {}
+          }
+
+          export interface Context {
+            /** Use a component. */
+            use(): void
+          }
+
+          export { helper }
+
+          /**
+           * See {@link Context#use}, {@link Context.use | the use method}, {@linkcode Context.helper},
+           * {@linkplain Context}, {@link helper} and \`{@link Context}\`.
+           *
+           * Unresolved: {@link Missing}, {@link Context#missing}, {@link Hidden}, {@linkcode Missing | missing}.
+           *
+           * URLs: {@link https://example.com/a | example} and {@link https://example.com/b}.
+           * @see Context.use
+           * @see {@link Context.registry} for the registry
+           * @see https://example.com/c the spec
+           * @see Missing
+           */
+          export function linked() {}
+
+          /** @internal */
+          export function Hidden() {}
+        `,
+        'helper.ts': `
+          /** A helper. */
+          export function helper() {}
+        `,
+      },
+    }, { docs: true }))
+    expect(result['core:linked'].doc).toEqual({
+      summary: [
+        'See [`Context#use`](api:core:Context#use), [the use method](api:core:Context#use), [`Context.helper`](api:core:Context.helper),',
+        '[Context](api:core:Context), [`helper`](api:core:helper) and `{@link Context}`.',
+        '',
+        'Unresolved: `Missing`, `Context#missing`, `Hidden`, `missing`.',
+        '',
+        'URLs: [example](https://example.com/a) and <https://example.com/b>.',
+      ].join('\n'),
+      see: [
+        '[`Context.use`](api:core:Context#use)',
+        '[`Context.registry`](api:core:Context#registry) for the registry',
+        '<https://example.com/c> the spec',
+        '`Missing`',
+      ],
+    })
+  })
+
+  it('resolves links to members of augmented and picked declarations', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          /** A fiber. */
+          export class Fiber {
+            /** Register an effect, see {@link Fiber.dispose}. */
+            effect() {}
+            /** Dispose the fiber. */
+            dispose() {}
+          }
+
+          /** The context. */
+          export class Context {}
+
+          export interface Context extends Pick<Fiber, 'effect'> {}
+        `,
+      },
+      timer: {
+        'index.ts': `
+          import { Context } from 'core'
+
+          declare module 'core' {
+            interface Context {
+              /** Sleep. Requires {@link Context.effect}. */
+              sleep(ms: number): Promise<void>
+            }
+          }
+
+          /** The timer service. */
+          export class Timer {
+            /** @see Context.sleep */
+            sleep(ms: number) {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['core:Context#effect'].doc).toEqual({
+      summary: 'Register an effect, see [`Fiber.dispose`](api:core:Fiber#dispose).',
+    })
+    expect(result['core:Context#sleep'].doc).toEqual({
+      summary: 'Sleep. Requires [`Context.effect`](api:core:Context#effect).',
+    })
+    expect(result['timer:Timer#sleep'].doc).toEqual({
+      see: ['[`Context.sleep`](api:core:Context#sleep)'],
+    })
+  })
+
+  it('inherits the documentation of overridden members without documentation', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** A shape. */
+          export interface Shape {
+            /** The area of the shape. */
+            area(): number
+          }
+
+          /** A base. */
+          export abstract class Base implements Shape {
+            /** Start the base. */
+            start() {}
+            /** Stop the base. */
+            static stop() {}
+            abstract area(): number
+          }
+
+          /** A derived class. */
+          export class Derived extends Base {
+            override start() {}
+            /** @experimental */
+            static override stop() {}
+            area() { return 0 }
+          }
+
+          /** Another derived class. */
+          export class Other extends Derived {
+            /** Start differently. */
+            override start() {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:Derived#start'].doc).toEqual({ summary: 'Start the base.' })
+    expect(result['foo:Derived.stop'].doc).toEqual({ summary: 'Stop the base.' })
+    expect(result['foo:Derived#area'].doc).toEqual({ summary: 'The area of the shape.' })
+    expect(result['foo:Other#start'].doc).toEqual({ summary: 'Start differently.' })
+  })
+
+  it('documents each public overload with its own documentation', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Parse a value.
+           * @param value - the value to parse.
+           */
+          export function parse(value: string): number
+          export function parse(value: number): number
+          export function parse(value: any) { return +value }
+
+          /** A fiber. */
+          export class Fiber {
+            /** Get the value by name. */
+            get(name: string): unknown
+            /** Get the values by names. @param names - the names. */
+            get(names: readonly string[]): unknown[]
+            get(names: any) { return names }
+            /** Stop. */
+            stop() {}
+          }
+
+          /** A context. */
+          export class Context {}
+          export interface Context extends Pick<Fiber, 'get'> {}
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:parse'].doc).toEqual({ summary: 'Parse a value.', params: [{ name: 'value', text: 'the value to parse.' }] })
+    expect(result['foo:parse'].overloads).toEqual([
+      { signature: 'function parse(value: string): number', doc: result['foo:parse'].doc },
+      { signature: 'function parse(value: number): number' },
+    ])
+    const get = [
+      { signature: 'get(name: string): unknown', doc: { summary: 'Get the value by name.' } },
+      { signature: 'get(names: readonly string[]): unknown[]', doc: { summary: 'Get the values by names.', params: [{ name: 'names', text: 'the names.' }] } },
+    ]
+    expect(result['foo:Fiber#get'].overloads).toEqual(get)
+    expect(result['foo:Fiber#get'].signature).toBe(get.map(overload => overload.signature).join('\n'))
+    expect(result['foo:Context#get'].overloads).toEqual(get)
+    expect(result['foo:Fiber#stop'].overloads).toBeUndefined()
+  })
+
+  it('omits documentation unless requested', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** Parse a value. */
+          export function parse(value: string): number
+          /** Parse a number. */
+          export function parse(value: number): number
+          export function parse(value: any) { return +value }
+        `,
+      },
+    }))
+    expect(result['foo:parse'].doc).toBeUndefined()
+    expect(result['foo:parse'].overloads).toBeUndefined()
+  })
+})
+
+describe('createDocsCatalog', () => {
+  it('keeps non-internal entries of public packages keyed by identifier', () => {
+    const { entries } = catalog({
+      foo: {
+        'index.ts': `
+          /** A. */
+          export class A {
+            /** Foo. @param x - the value. */
+            foo(x: number) {}
+            /** @internal */
+            bar() {}
+          }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          /** B. */
+          export class B {}
+        `,
+      },
+    }, { docs: true, manifests: { bar: { private: true } } })
+    const docs = createDocsCatalog(entries, '0123456789abcdef')
+    expect(docs.schema_version).toBe(DOCS_SCHEMA_VERSION)
+    expect(docs.source_commit).toBe('0123456789abcdef')
+    expect(Object.keys(docs.entries)).toEqual(['foo:A', 'foo:A#foo'])
+    expect(docs.entries['foo:A#foo']).toEqual({
+      id: 'foo:A#foo',
+      module: 'foo',
+      path: 'A#foo',
+      name: 'foo',
+      kind: 'method',
+      file: 'packages/foo/src/index.ts',
+      line: 5,
+      stability: 'stable',
+      signature: 'foo(x: number): void',
+      doc: { summary: 'Foo.', params: [{ name: 'x', text: 'the value.' }] },
+    })
+  })
+})

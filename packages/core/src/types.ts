@@ -71,6 +71,78 @@ export interface JsDocMeta {
   privateRequired?: boolean
 }
 
+/** A `@param` tag of an entry's documentation. */
+export interface ApiDocParam {
+  /** The parameter name as written, which may be a dotted path such as `options.timeout`. */
+  name: string
+  /** The description in Markdown, without the `-` separator. */
+  text: string
+}
+
+/** A block tag of an entry's documentation that has no dedicated field in {@link ApiDoc}. */
+export interface ApiDocTag {
+  /** The tag name without `@`, such as `remarks` or `throws`. */
+  name: string
+  /** The content of the tag in Markdown; an empty string when the tag carries no content. */
+  text: string
+}
+
+/**
+ * The documentation of an entry, taken from the JSDoc comment of its source declaration.
+ *
+ * Markdown fields contain the comment text with the comment margin (`*`) removed and
+ * inline links (`{@link}`, `{@linkcode}`, `{@linkplain}`) rewritten as Markdown:
+ *
+ * - a reference to a non-internal entry becomes `[label](api:<entry id>)`;
+ * - a URL becomes `[label](url)`, or `<url>` without a label;
+ * - an unresolved reference becomes its label without a link.
+ *
+ * The label is the text after `|` (or after the first whitespace) when present, or the
+ * reference as written otherwise. A reference written without a label, and every label of
+ * `{@linkcode}`, is formatted as inline code; `{@linkplain}` labels are never formatted.
+ * Inline links inside code spans and fenced code blocks are kept verbatim.
+ *
+ * Fields without content are omitted.
+ */
+export interface ApiDoc {
+  /** The summary prose before the first block tag. */
+  summary?: string
+  /** The text of the `@remarks` tags, joined by blank lines. */
+  remarks?: string
+  /** The `@param` tags, in source order. */
+  params?: ApiDocParam[]
+  /** The text of the first `@returns` (or `@return`) tag. */
+  returns?: string
+  /**
+   * The `@see` tags, in source order. A leading reference (such as `@see Context.use`) is
+   * resolved like an inline link without a label, and a leading URL becomes `<url>`.
+   */
+  see?: string[]
+  /** The message of the `@deprecated` tag, when the tag carries one. */
+  deprecated?: string
+  /** The `@example` tags, as raw Markdown with inline links kept verbatim. */
+  examples?: string[]
+  /** The dispatch mode declared by a valid `@mode` tag. */
+  mode?: EventMode
+  /**
+   * The other block tags, in source order, excluding the modifier tags `@experimental`
+   * and `@internal`, which are reflected in {@link ApiEntry.stability}, and the tags above.
+   */
+  tags?: ApiDocTag[]
+}
+
+/** A public overload of a callable entry. */
+export interface ApiOverload {
+  /** The signature of the overload, which is one line of {@link ApiEntry.signature}. */
+  signature: string
+  /**
+   * The documentation of the overload's own JSDoc comment. It is omitted when the overload
+   * has no JSDoc content, such as an overload that shares the contract documented on the
+   * first overload; it is never copied from another overload or from an overridden member.
+   */
+  doc?: ApiDoc
+}
+
 /** A declaration that is reachable from an entry point of a package. */
 export interface ApiEntry {
   /** The unique identifier of the entry, such as `cordis:Context#use`. */
@@ -97,12 +169,33 @@ export interface ApiEntry {
   tag?: Exclude<Stability, 'stable'>
   /** The normalized signature, excluding comments and implementations. */
   signature: string
+  /**
+   * The public overloads, in declaration order, when the entry has more than one distinct
+   * public signature (implementation signatures excluded). Extracted only with the `docs`
+   * option of {@link extract}.
+   */
+  overloads?: ApiOverload[]
   /** Whether this member was expanded from an `interface extends` clause. */
   inherited?: boolean
   /** Whether this top-level declaration is exported only via `export default`, not as a named export. */
   defaultOnly?: boolean
   /** JSDoc metadata used by {@link check}. */
   jsdoc?: JsDocMeta
+  /**
+   * The documentation of the entry. It is not part of the API: {@link diff} ignores it.
+   * Extracted only with the `docs` option of {@link extract}.
+   *
+   * The source declaration is the first declaration of the entry that carries JSDoc content
+   * (summary or a block tag other than `@experimental` and `@internal`):
+   *
+   * - for overloaded callables, the first public overload carrying content, which documents
+   *   the shared contract (see {@link ApiEntry.overloads} for the documentation of each overload);
+   * - for members expanded from `extends` clauses (including `Pick` and other mapped types),
+   *   the declaration of the original member;
+   * - for class members without content that override a base class or implemented interface
+   *   member, the documentation of that member, searched recursively.
+   */
+  doc?: ApiDoc
   /** Unexported or `@internal` same-package symbols referenced by this entry's public signature. */
   forgottenExports?: string[]
   /** External or workspace packages referenced by this entry's public signature without being declared in `dependencies`, `peerDependencies`, or `optionalDependencies`. */
@@ -171,4 +264,27 @@ export interface Catalog {
   deprecatedUsages?: DeprecatedUsage[]
   /** `// api-catalog:` directive comments found in workspace source files, sorted by location. */
   directives?: Directive[]
+}
+
+/** The version of the documentation catalog format. */
+export const DOCS_SCHEMA_VERSION = 1
+
+/** An entry of the documentation catalog: the fields of {@link ApiEntry} needed to render its reference. */
+export type DocsEntry = Pick<
+  ApiEntry,
+  | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
+  | 'stability' | 'tag' | 'signature' | 'overloads' | 'inherited' | 'defaultOnly' | 'doc'
+>
+
+/**
+ * The catalog consumed by the documentation site, written to `docs/.release/api-catalog.json`.
+ * It contains the non-internal entries of the public (not `"private": true`) packages of a workspace.
+ */
+export interface DocsCatalog {
+  /** The version of the documentation catalog format. */
+  schema_version: typeof DOCS_SCHEMA_VERSION
+  /** The commit of the source repository from which the catalog was generated. */
+  source_commit: string
+  /** The entries, keyed and sorted by identifier. */
+  entries: Record<string, DocsEntry>
 }

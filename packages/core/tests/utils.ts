@@ -28,6 +28,8 @@ export interface CatalogFixtureOptions {
   manifests?: Record<string, Record<string, unknown>>
   /** Additional files written relative to the temporary workspace root (such as `node_modules/...`). */
   extraFiles?: Record<string, string>
+  /** Whether to extract the documentation of entries. */
+  docs?: boolean
 }
 
 /**
@@ -66,7 +68,7 @@ export function catalog(
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), content)
   }
-  return extract({ root, typescript })
+  return extract({ root, typescript, docs: options.docs })
 }
 
 /** Get the entries of a catalog by identifier. */

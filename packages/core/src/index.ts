@@ -1,5 +1,6 @@
 export * from './check.ts'
 export * from './diff.ts'
+export * from './doc.ts'
 export * from './extract.ts'
 export * from './markdown.ts'
 export * from './types.ts'

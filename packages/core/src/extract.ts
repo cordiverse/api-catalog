@@ -1,6 +1,7 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiKind, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
+import { DocExtractor, formatPropertyName } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
 /** Options of {@link extract}. */
@@ -9,6 +10,22 @@ export interface ExtractOptions {
   root: string
   /** The TypeScript module. Defaults to the one installed in the workspace. */
   typescript?: TypeScript
+  /** Whether to extract the documentation of entries ({@link ApiEntry.doc} and {@link ApiEntry.overloads}). */
+  docs?: boolean
+}
+
+/** A public overload of an entry: its signature and the declarations that produce it. */
+interface Overload {
+  signature: string
+  decls: ts.Node[]
+}
+
+/** The declarations from which the documentation of an entry is extracted. */
+interface DocSource {
+  /** The declarations of the entry, ordered by preference. */
+  decls: readonly ts.Node[]
+  /** The public overloads, when there are more than one. */
+  overloads?: Overload[]
 }
 
 type Declaration = ts.Declaration & { body?: ts.Node }
@@ -37,10 +54,11 @@ class Extractor {
   private declToEntry = new Map<ts.Declaration, DeclEntryInfo>()
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private visited = new Set<ts.Declaration>()
+  private docSources = new Map<string, DocSource>()
   private formatFlags: ts.TypeFormatFlags
   private packagesByDepth: WorkspacePackage[] = []
 
-  constructor(private ts: TypeScript, private root: string, private program: ts.Program) {
+  constructor(private ts: TypeScript, private root: string, private program: ts.Program, private docs = false) {
     this.checker = program.getTypeChecker()
     this.printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
     this.formatFlags = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
@@ -132,7 +150,32 @@ class Extractor {
       if (undeclaredTypeDependencies.length) entry.undeclaredTypeDependencies = undeclaredTypeDependencies
     }
 
+    // Documentation is extracted after all entries are known, so that references resolve to any entry.
+    if (!this.docs) return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    const docs = new DocExtractor(this.ts, this.checker, {
+      resolveSymbol: symbol => this.resolveEntryId(symbol),
+      hasEntry: id => this.entries.has(id) && this.entries.get(id)!.stability !== 'internal',
+    })
+    for (const [id, source] of this.docSources) {
+      const entry = this.entries.get(id)!
+      const doc = docs.extract(source.decls, entry.module)
+      if (doc) entry.doc = doc
+      if (!source.overloads) continue
+      entry.overloads = source.overloads.map(({ signature, decls }): ApiOverload => {
+        const doc = docs.extractOwn(decls, entry.module)
+        return { signature: this.relativize(signature), ...(doc ? { doc } : {}) }
+      })
+    }
+
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  }
+
+  /** The identifier of the non-internal entry declared by a symbol, if any. */
+  private resolveEntryId(symbol: ts.Symbol): string | undefined {
+    for (const decl of this.resolveAlias(symbol).declarations ?? []) {
+      const info = this.declToEntry.get(decl)
+      if (info) return info.entry.stability === 'internal' ? undefined : info.entry.id
+    }
   }
 
   private getInternalExportNames(sourceFile: ts.SourceFile, visited = new Set<ts.SourceFile>()): Set<string> {
@@ -319,14 +362,29 @@ class Extractor {
       .replace(/^( +)/gm, spaces => ' '.repeat(Math.ceil(spaces.length / 2)))
   }
 
-  /** Signatures of the public overloads, excluding the implementation. */
-  private getSignatures(decls: Declaration[]) {
+  /** The public overloads, excluding the implementation, grouped by their distinct signatures. */
+  private getOverloads(decls: Declaration[], format = (text: string) => text) {
     const overloads = decls.filter(decl => !decl.body)
-    const result = (overloads.length ? overloads : decls).map((decl) => {
+    return this.groupOverloads((overloads.length ? overloads : decls).map((decl) => {
       const signature = this.checker.getSignatureFromDeclaration(decl as ts.SignatureDeclaration)
-      return signature ? this.checker.signatureToString(signature, undefined, this.formatFlags) : this.print(decl)
-    })
-    return [...new Set(result)]
+      return { signature: format(signature ? this.checker.signatureToString(signature, undefined, this.formatFlags) : this.print(decl)), decl }
+    }))
+  }
+
+  private groupOverloads(items: { signature: string; decl?: ts.Node }[]): Overload[] {
+    const groups = new Map<string, Overload>()
+    for (const { signature, decl } of items) {
+      let group = groups.get(signature)
+      if (!group) groups.set(signature, group = { signature, decls: [] })
+      if (decl) group.decls.push(decl)
+    }
+    return [...groups.values()]
+  }
+
+  /** The documentation source of an entry, or `undefined` if documentation is not extracted. */
+  private docSource(decls: readonly ts.Node[], overloads?: Overload[]): DocSource | undefined {
+    if (!this.docs) return
+    return { decls: [...new Set(decls)], ...(overloads && overloads.length > 1 ? { overloads } : {}) }
   }
 
   private getKind(symbol: ts.Symbol): ApiKind {
@@ -791,6 +849,7 @@ class Extractor {
     primary: ts.Node,
     pkg?: WorkspacePackage,
     decls?: Declaration[],
+    docSource?: DocSource,
   ): ApiEntry | undefined {
     const id = `${entry.module}:${entry.path}`
     if (this.entries.has(id)) return
@@ -807,6 +866,7 @@ class Extractor {
       ...this.location(primary),
     }
     this.entries.set(id, fullEntry)
+    if (docSource?.decls.length) this.docSources.set(id, docSource)
     if (pkg && decls && !entry.inherited) {
       this.entryMeta.set(id, { decls, pkg })
     }
@@ -843,8 +903,9 @@ class Extractor {
     const fnPrefix = defaultOnly && path === 'default'
       ? `export default function${fnName ? ' ' + fnName : ''}`
       : `function ${fnName}`
+    const fnOverloads = functions.length ? this.getOverloads(functions, text => `${fnPrefix}${text}`) : []
     const signature = [
-      ...functions.length ? this.getSignatures(functions).map(text => `${fnPrefix}${text}`) : [],
+      ...fnOverloads.map(overload => overload.signature),
       ...headers,
     ].join('\n')
     const primary = kind === 'class'
@@ -880,7 +941,7 @@ class Extractor {
       ...(defaultOnly ? { defaultOnly: true } : {}),
       ...(jsdoc ? { jsdoc } : {}),
       ...(mutableArrayParams.length ? { mutableArrayParams } : {}),
-    }, primary, pkg, decls)
+    }, primary, pkg, decls, this.docSource([primary, ...decls], fnOverloads))
     const publicCallDecls = overloads.length ? overloads : functions
     this.registerDeclEntry(entry, (symbol.declarations ?? []) as Declaration[], publicCallDecls.length ? publicCallDecls : decls, inherited)
 
@@ -897,10 +958,6 @@ class Extractor {
     }
   }
 
-  private formatPropertyName(name: string): string {
-    return /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
-  }
-
   private getMemberName(member: ts.ClassElement | ts.TypeElement): string | undefined {
     const { ts } = this
     if (ts.isConstructorDeclaration(member)) return 'constructor'
@@ -912,7 +969,7 @@ class Extractor {
     const name = member.name
     if (!name || ts.isPrivateIdentifier(name)) return
     if (ts.isIdentifier(name) || ts.isNumericLiteral(name)) return name.text
-    if (ts.isStringLiteralLike(name)) return this.formatPropertyName(name.text)
+    if (ts.isStringLiteralLike(name)) return formatPropertyName(name.text)
     if (ts.isComputedPropertyName(name)) return `[${this.normalize(name.expression.getText())}]`
   }
 
@@ -1007,7 +1064,7 @@ class Extractor {
           if (!this.shouldExpandHeritage(baseType, expr)) continue
           for (const prop of this.checker.getPropertiesOfType(baseType)) {
             if (prop.name.startsWith('__@')) continue
-            const formatted = this.formatPropertyName(prop.name)
+            const formatted = formatPropertyName(prop.name)
             const key = '#' + formatted
             if (groups.has(key) || this.entries.has(`${module}:${path}${key}`)) continue
             this.visitInheritedMember(prop, expr, module, path + key, formatted, inherited)
@@ -1035,13 +1092,17 @@ class Extractor {
     const propType = this.checker.getTypeOfSymbolAtLocation(prop, expr)
     const optional = (prop.flags & ts.SymbolFlags.Optional) ? '?' : ''
     let signature: string
+    let methodOverloads: Overload[] | undefined
     if (isMethod) {
       const prefix = publicDecls[0] ? this.getModifierPrefix(publicDecls[0]) : ''
       const callSigs = propType.getCallSignatures()
-      const rendered = callSigs.length
-        ? [...new Set(callSigs.map(sig => prefix + name + optional + this.checker.signatureToString(sig, undefined, this.formatFlags)))]
-        : this.getSignatures(propDecls).map(text => prefix + name + optional + text)
-      signature = rendered.join('\n')
+      methodOverloads = callSigs.length
+        ? this.groupOverloads(callSigs.map(sig => ({
+            signature: prefix + name + optional + this.checker.signatureToString(sig, undefined, this.formatFlags),
+            decl: sig.declaration,
+          })))
+        : this.getOverloads(propDecls, text => prefix + name + optional + text)
+      signature = methodOverloads.map(overload => overload.signature).join('\n')
     } else {
       const getter = propDecls.find(decl => ts.isGetAccessorDeclaration(decl))
       const setter = propDecls.find(decl => ts.isSetAccessorDeclaration(decl))
@@ -1052,7 +1113,7 @@ class Extractor {
     const tag = publicDecls.length ? this.getStabilityTag(publicDecls) : undefined
     const stability = tag ?? inherited ?? 'stable'
     const primary = publicDecls[0] ?? expr
-    this.add({ module, path, name, kind, stability, tag, signature, inherited: true }, primary)
+    this.add({ module, path, name, kind, stability, tag, signature, inherited: true }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
   }
 
   private getMemberKind(decl: ts.Declaration): ApiKind {
@@ -1090,13 +1151,16 @@ class Extractor {
     const overloads = sameKind.filter(decl => !decl.body)
     const publicDecls = overloads.length ? overloads : sameKind
     let signature: string
+    let memberOverloads: Overload[] | undefined
     let primary: ts.Declaration = publicDecls[0]
     if (kind === 'method' || kind === 'constructor') {
       const optional = sameKind.some(decl => (decl as ts.MethodDeclaration).questionToken) ? '?' : ''
       const prefix = this.getModifierPrefix(sameKind[0])
-      signature = this.getSignatures(sameKind).map(text => prefix + name + optional + text).join('\n')
+      memberOverloads = this.getOverloads(sameKind, text => prefix + name + optional + text)
+      signature = memberOverloads.map(overload => overload.signature).join('\n')
     } else if (kind === 'signature') {
-      signature = [...new Set(sameKind.map(decl => this.print(decl)))].join('\n')
+      memberOverloads = this.groupOverloads(sameKind.map(decl => ({ signature: this.print(decl), decl })))
+      signature = memberOverloads.map(overload => overload.signature).join('\n')
     } else {
       const getter = sameKind.find(decl => ts.isGetAccessorDeclaration(decl))
       const setter = sameKind.find(decl => ts.isSetAccessorDeclaration(decl))
@@ -1153,7 +1217,7 @@ class Extractor {
       ...(jsdoc ? { jsdoc } : {}),
       ...(mutableArrayParams.length ? { mutableArrayParams } : {}),
       ...(redundantPublic ? { redundantPublic: true } : {}),
-    }, primary, pkg, publicDecls)
+    }, primary, pkg, publicDecls, this.docSource([primary, ...publicDecls], memberOverloads))
     this.registerDeclEntry(entry, sameKind, publicDecls, inherited)
   }
 
@@ -2047,7 +2111,7 @@ export function extract(options: ExtractOptions): Catalog {
   const packages = getWorkspacePackages(typescript, root, { includePrivate: true })
   const rootNames = packages.flatMap(pkg => pkg.entries.map(entry => entry.file))
   const program = typescript.createProgram(rootNames, getCompilerOptions(typescript, root, packages))
-  const extractor = new Extractor(typescript, root, program)
+  const extractor = new Extractor(typescript, root, program, options.docs)
   const entries = extractor.run(packages)
   const internalAccesses = extractor.findInternalAccesses(packages)
   const deprecatedUsages = extractor.findDeprecatedUsages(packages)
