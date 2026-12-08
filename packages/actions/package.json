@@ -1,5 +1,5 @@
 {
-  "name": "@cordisjs/api-catalog-action",
+  "name": "@cordisjs/api-catalog-actions",
   "description": "GitHub Actions entry points for api-catalog",
   "private": true,
   "type": "module",

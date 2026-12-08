@@ -1,4 +1,4 @@
-// Copy each action definition and its bundle from `packages/action/<name>` to `<name>` at the
+// Copy each action definition and its bundle from `packages/actions/<name>` to `<name>` at the
 // repository root, which is the layout that `cordiverse/api-catalog/<name>@<tag>` refers to.
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'

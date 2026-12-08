@@ -11,7 +11,7 @@
   "scripts": {
     "lint": "oxlint",
     "build": "yarn yakumo esbuild && yarn yakumo tsc && yarn build:action",
-    "build:action": "tsc --noEmit -p packages/action/tsconfig.json && node packages/action/build.mjs",
+    "build:action": "tsc --noEmit -p packages/actions/tsconfig.json && node packages/actions/build.mjs",
     "test": "yarn yakumo vitest",
     "api-catalog": "node --import tsx packages/cli/src/bin.ts"
   },

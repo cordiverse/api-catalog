@@ -251,9 +251,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cordisjs/api-catalog-action@workspace:packages/action":
+"@cordisjs/api-catalog-actions@workspace:packages/actions":
   version: 0.0.0-use.local
-  resolution: "@cordisjs/api-catalog-action@workspace:packages/action"
+  resolution: "@cordisjs/api-catalog-actions@workspace:packages/actions"
   dependencies:
     "@actions/artifact": "npm:^6.3.1"
     "@actions/core": "npm:^3.0.1"

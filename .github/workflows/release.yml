@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - packages/action/package.json
+      - packages/actions/package.json
 
 concurrency:
   group: ${{ github.workflow }}
@@ -30,9 +30,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p "require('./packages/action/package.json').version")"
+          version="$(node -p "require('./packages/actions/package.json').version")"
           if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "Invalid version in packages/action/package.json: $version" >&2
+            echo "Invalid version in packages/actions/package.json: $version" >&2
             exit 1
           fi
           tag="v$version"
@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          node packages/action/assemble.mjs
+          node packages/actions/assemble.mjs
           git add -f check comment build
           git commit -m "build: bundle action for $TAG"
 
