@@ -34,6 +34,43 @@ jobs:
       - name: Check Documentation
         run: node packages/cli/lib/bin.js check
 
+  canary:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    concurrency:
+      group: canary
+      cancel-in-progress: true
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v6
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: Install Corepack
+        run: npm install -g --force corepack@latest
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install
+        run: yarn
+      - name: Assemble
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          yarn build
+          node packages/actions/assemble.mjs
+          git add -f check comment build
+          git commit -m "build: assemble actions for $GITHUB_SHA"
+          git tag -f canary
+          git push --force origin refs/tags/canary
+
   publish:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

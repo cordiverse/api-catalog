@@ -111,7 +111,7 @@ steps:
 
 Outputs: `path` (path to the generated catalog).
 
-The definitions and sources of the actions are in [`packages/actions`](packages/actions). Release tags (`vX.Y.Z` and floating `vX`) are published automatically when the `version` in [`packages/actions/package.json`](packages/actions/package.json) changes on `main`; the commit of a release tag contains each action at `<name>/action.yml` with its bundle at `<name>/dist/index.cjs`.
+The definitions and sources of the actions are in [`packages/actions`](packages/actions). A tag contains each action at `<name>/action.yml` with its bundle at `<name>/dist/index.cjs`: `@canary` follows the latest commit of `main`, and `vX.Y.Z` with the floating `vX` follows a release, published when the `version` in [`packages/actions/package.json`](packages/actions/package.json) changes on `main`.
 
 ## Catalog
 
