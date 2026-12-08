@@ -17,12 +17,17 @@ const shared = {
 await Promise.all([
   build({
     ...shared,
-    entryPoints: [resolve(root, 'packages/action/src/pr-entry.ts')],
-    outfile: resolve(root, 'dist/index.cjs'),
+    entryPoints: [resolve(root, 'packages/action/src/check-entry.ts')],
+    outfile: resolve(root, 'check/dist/index.cjs'),
   }),
   build({
     ...shared,
     entryPoints: [resolve(root, 'packages/action/src/comment-entry.ts')],
     outfile: resolve(root, 'comment/dist/index.cjs'),
+  }),
+  build({
+    ...shared,
+    entryPoints: [resolve(root, 'packages/action/src/build-entry.ts')],
+    outfile: resolve(root, 'build/dist/index.cjs'),
   }),
 ])

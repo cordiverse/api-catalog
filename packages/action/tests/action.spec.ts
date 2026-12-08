@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type ArtifactClient, ArtifactNotFoundError } from '@actions/artifact'
-import { REPORT_MARKER, SCHEMA_VERSION } from '@cordisjs/api-catalog-core'
+import { DOCS_SCHEMA_VERSION, REPORT_MARKER, SCHEMA_VERSION } from '@cordisjs/api-catalog-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCommentAction } from '../src/comment.ts'
+import { runBuildAction } from '../src/build.ts'
 import { runPrAction } from '../src/pr.ts'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -246,5 +247,30 @@ describe('comment action', () => {
       'GET /repos/cordiverse/cordis/issues/12/comments',
       'POST /repos/cordiverse/cordis/issues/12/comments',
     ])
+  })
+})
+
+describe('build action', () => {
+  it('writes the documentation catalog to the given output file and sets its path', () => {
+    const repo = createFixtureRepo(
+      'export function foo(): number { return 1 }\n',
+      '/** Foo. */\nexport function foo(): number { return 1 }\n',
+    )
+    const out = join(makeTempDir('api-catalog-build-'), 'api-catalog.json')
+    const outputFile = join(makeTempDir('api-catalog-gh-'), 'output.txt')
+    writeFileSync(outputFile, '')
+
+    process.env.GITHUB_OUTPUT = outputFile
+    process.env.INPUT_ROOT = repo
+    process.env.INPUT_OUT = out
+
+    runBuildAction()
+
+    const catalog = JSON.parse(readFileSync(out, 'utf8'))
+    expect(catalog.schema_version).toBe(DOCS_SCHEMA_VERSION)
+    expect(catalog.source_commit).toBe(git(repo, ['rev-parse', 'HEAD']))
+    expect(catalog.entries['foo:foo'].doc).toEqual({ summary: 'Foo.' })
+    expect(parseOutputs(outputFile)).toEqual({ path: out })
+    expect(process.exitCode).toBeUndefined()
   })
 })
