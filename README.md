@@ -4,12 +4,13 @@ api-catalog extracts the public API of a TypeScript workspace, compares it betwe
 
 | Action | Description |
 | --- | --- |
-| `cordiverse/api-catalog@v0` | Compare the workspace against the base branch, check API rules and upload the report artifact |
+| `cordiverse/api-catalog/check@v0` | Compare the workspace against the base branch, check API rules and upload the report artifact |
 | `cordiverse/api-catalog/comment@v0` | Download the report artifact from a completed `workflow_run` and post or update the pull request comment |
+| `cordiverse/api-catalog/build@v0` | Generate the documentation catalog (`api-catalog.json`) for the documentation site |
 
 ## GitHub Actions
 
-Both actions are self-contained and require no package installation in the target repository. Separating report generation into a dedicated `pull_request` workflow allows it to run in parallel with build and test jobs and immediately trigger the `workflow_run` comment workflow upon completion, while keeping write permissions isolated from untrusted pull request code.
+All actions are self-contained and require no package installation of their own in the target repository. Separating report generation into a dedicated `pull_request` workflow allows it to run in parallel with build and test jobs and immediately trigger the `workflow_run` comment workflow upon completion, while keeping write permissions isolated from untrusted pull request code.
 
 ```yaml
 # .github/workflows/api-catalog.yml
@@ -35,7 +36,7 @@ jobs:
           node-version: 26
       - run: npm install -g --force corepack@latest && corepack enable
       - run: yarn
-      - uses: cordiverse/api-catalog@v0
+      - uses: cordiverse/api-catalog/check@v0
 ```
 
 ```yaml
@@ -59,9 +60,9 @@ jobs:
       - uses: cordiverse/api-catalog/comment@v0
 ```
 
-`cordiverse/api-catalog@v0` uploads the report artifact before failing on check issues, and `cordiverse/api-catalog/comment@v0` skips cleanly if the triggering workflow run did not produce the artifact. For repositories that do not accept fork pull requests and grant `pull-requests: write` to the `pull_request` workflow, pass `comment: true` to `cordiverse/api-catalog@v0` to post the comment within the same job.
+`cordiverse/api-catalog/check@v0` uploads the report artifact before failing on check issues, and `cordiverse/api-catalog/comment@v0` skips cleanly if the triggering workflow run did not produce the artifact. For repositories that do not accept fork pull requests and grant `pull-requests: write` to the `pull_request` workflow, pass `comment: true` to `cordiverse/api-catalog/check@v0` to post the comment within the same job.
 
-### `cordiverse/api-catalog`
+### `cordiverse/api-catalog/check`
 
 | Input | Default | Description |
 | --- | --- | --- |
@@ -85,6 +86,30 @@ Outputs: `has-changes` (`'true'` or `'false'`), `issues` (issue count) and `repo
 | `dir` | `''` | Local report directory. When set, skips downloading the artifact. |
 | `run-id` | triggering `workflow_run` | Workflow run ID to download the artifact from. |
 | `token` | `${{ github.token }}` | GitHub token with `actions: read` and `pull-requests: write`. |
+
+### `cordiverse/api-catalog/build`
+
+The action writes the documentation catalog of the workspace, as the [`build` command](#documentation) does. It only generates the file; committing or publishing it is left to the workflow. The extractor uses the TypeScript installation of the workspace, so dependencies must be installed before the action runs.
+
+```yaml
+steps:
+  - uses: actions/checkout@v6
+  - uses: actions/setup-node@v6
+    with:
+      node-version: 26
+  - run: npm install -g --force corepack@latest && corepack enable
+  - run: yarn
+  - uses: cordiverse/api-catalog/build@v0
+    with:
+      out: docs/.release/api-catalog.json
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `root` | current directory | Workspace root directory. |
+| `out` | `api-catalog.json` | Output file, relative to the current directory. |
+
+Outputs: `path` (path to the generated catalog).
 
 Release tags (`vX.Y.Z` and floating `vX`) include the pre-bundled action entry points, published automatically when the `version` in [`packages/action/package.json`](packages/action/package.json) changes on `main`.
 
@@ -120,6 +145,60 @@ An entry without these tags inherits the stability of its container, such as the
 ### Signature
 
 The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API.
+
+### Documentation
+
+The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental` and `@internal`. Text fields are Markdown with the comment margin removed.
+
+An entry with more than one distinct public signature (implementation signatures excluded) also has an `overloads` field, which lists each signature, a line of `signature`, with the documentation of its own JSDoc comment. An overload without JSDoc content, such as one that shares the contract documented on the first overload, has no documentation of its own; documentation is never copied between overloads. The `doc` field of the entry remains the documentation of the entry as a whole.
+
+The documentation of an entry is taken from the first of its declarations that carries JSDoc content, which is a summary or a block tag other than `@experimental` and `@internal`:
+
+- an overloaded callable takes the first public overload with content, which documents the shared contract;
+- a member expanded from an `extends` clause, including `Pick` and other mapped types, takes the declaration of the original member, such as `Fiber#effect` for `Context#effect`;
+- a class member without content that overrides a member of a base class or an implemented interface takes the documentation of that member, searched recursively.
+
+Inline links (`{@link X}`, `{@link X | text}`, `{@linkcode X}`, `{@linkplain X}`) and the leading reference of `@see X` are resolved to entries:
+
+| Reference | Result |
+| --- | --- |
+| Non-internal entry | `[label](api:<entry id>)` |
+| URL | `[label](url)`, or `<url>` without a label |
+| Other | `label` without a link |
+
+The label is the text after `|` (or after the first whitespace) when present, and the reference as written otherwise. A label taken from the reference, and every `{@linkcode}` label, is formatted as inline code; `{@linkplain}` labels are never formatted. Inline links inside code spans, fenced code blocks and `@example` are kept verbatim.
+
+A reference resolves to the first entry found by:
+
+1. for `A.b` or `A#b`, the member `b` of the entry of `A`, trying the written separator first (so `Context.use` resolves to `Context#use`, and `Context.effect` to the expanded `Context#effect`);
+2. the entry that declares the symbol resolved by the TypeScript checker at the location of the comment;
+3. the entry whose path within the module of the documented entry equals the reference, with either separator for the last segment.
+
+The `build` command writes the non-internal entries of public (not `"private": true`) packages to `api-catalog.json` in the current directory, or to the file given by `--out`:
+
+```json
+{
+  "schema_version": 1,
+  "source_commit": "<commit of HEAD>",
+  "entries": {
+    "cordis:Fiber#restart": {
+      "id": "cordis:Fiber#restart",
+      "module": "cordis",
+      "path": "Fiber#restart",
+      "name": "restart",
+      "kind": "method",
+      "file": "packages/core/src/fiber.ts",
+      "line": 861,
+      "stability": "experimental",
+      "tag": "experimental",
+      "signature": "restart(): void",
+      "doc": {
+        "summary": "Schedule a reload of this fiber with its current configuration.\nThrows a `FiberError` if disposed."
+      }
+    }
+  }
+}
+```
 
 ## API Check Rules
 
