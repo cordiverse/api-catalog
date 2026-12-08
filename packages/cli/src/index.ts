@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
-  type Catalog, type CatalogDiff, check, type CheckIssue, diff, extract, getWorkspacePackages,
-  isEmptyDiff, loadTypeScript, render, REPORT_MARKER, SCHEMA_VERSION,
+  type Catalog, type CatalogDiff, check, type CheckIssue, createDocsCatalog, diff, type DocsCatalog, extract,
+  getWorkspacePackages, isEmptyDiff, loadTypeScript, render, REPORT_MARKER, SCHEMA_VERSION,
 } from '@cordisjs/api-catalog-core'
 
 /** The metadata of a pull request report, written by `pr` and read by `comment`. */
@@ -58,6 +58,22 @@ export interface PrResult {
   reportPath: string
 }
 
+/** Options of {@link runBuild}. */
+export interface BuildOptions {
+  /** The path of the workspace root. Defaults to the current working directory. */
+  root?: string
+  /** The output file. Defaults to `api-catalog.json` in the current working directory. */
+  out?: string
+}
+
+/** The result of {@link runBuild}. */
+export interface BuildResult {
+  /** The documentation catalog. */
+  catalog: DocsCatalog
+  /** The resolved path of the output file. */
+  out: string
+}
+
 /** Options of {@link runComment}. */
 export interface CommentOptions {
   /** The directory containing `pr.json` and `report.md`. */
@@ -90,6 +106,10 @@ Commands:
       Write the catalog of the workspace as JSON.
   diff <base.json> <head.json> [--format md|json] [--repository <url>]
       Compare two catalogs.
+  build [--root <dir>] [--out <file>]
+      Write the documentation catalog of the workspace, which contains the
+      non-internal entries of public packages with their documentation and the
+      HEAD commit, to <file> (default: api-catalog.json).
   check [<head.json>] [--base <base.json>] [--root <dir>]
       Check the catalog against the API annotation and export rules.
       With --base, issues already present in the base are exempt.
@@ -225,6 +245,24 @@ export function runPr(options: PrOptions): PrResult {
   return { base, head, diff: catalogDiff, issues, report, meta, out, reportPath }
 }
 
+/**
+ * Write the documentation catalog of the workspace, which contains the non-internal entries
+ * of its public packages and the commit of `HEAD`, to `options.out`.
+ */
+export function runBuild(options: BuildOptions = {}): BuildResult {
+  const root = resolve(options.root ?? '.')
+  const out = resolve(options.out ?? 'api-catalog.json')
+  let commit: string
+  try {
+    commit = git(['rev-parse', 'HEAD'], root)
+  } catch (error) {
+    throw new Error(`failed to resolve the HEAD commit of ${root}`, { cause: error })
+  }
+  const catalog = createDocsCatalog(extract({ root, docs: true }).entries, commit)
+  output(JSON.stringify(catalog, null, 2), out)
+  return { catalog, out }
+}
+
 async function request(apiUrl: string, token: string, path: string, init: RequestInit = {}) {
   const response = await fetch(apiUrl + path, {
     ...init,
@@ -310,6 +348,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   switch (command) {
     case 'extract': {
       output(JSON.stringify(extract({ root: options.root ?? '.' }), null, 2), options.out)
+      return 0
+    }
+    case 'build': {
+      runBuild({ root: options.root, out: options.out })
       return 0
     }
     case 'diff': {
