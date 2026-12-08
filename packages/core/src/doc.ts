@@ -20,6 +20,7 @@ const URL_RE = /^[a-z][a-z\d+.-]*:\/\/\S+/i
 const FENCE_RE = /^\s*(`{3,}|~{3,})/
 const PATH_RE = /^[\w$]+(?:[.#][\w$]+)*$/
 
+/** Returns `name` as a property name of an entry path, quoted with JSON when it is not an identifier. */
 export function formatPropertyName(name: string): string {
   return /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
 }
