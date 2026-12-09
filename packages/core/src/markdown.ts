@@ -301,7 +301,32 @@ function toModifiedItem(item: ModifiedEntry): RenderItem {
   return { entry: item.head, base: item.base, changes: item.changes }
 }
 
-/** Render a diff and check issues as a Markdown report. */
+/**
+ * Omit the inherited entries whose rendered change duplicates the change of a non-inherited
+ * entry of the same list declared at the same location. For example, with
+ * `interface Context extends Pick<Fiber, 'effect'>`, a change of `Fiber#effect` is listed once
+ * rather than also as a change of `Context#effect`.
+ *
+ * @param states - the base and head states of an item, of which the last one determines the location.
+ */
+function omitInheritedDuplicates<T>(items: T[], states: (item: T) => ApiEntry[]) {
+  const describe = (item: T) => {
+    const list = states(item)
+    const { file, line, inherited } = list[list.length - 1]
+    const key = JSON.stringify([file, line, ...list.map(entry => [entry.stability, entry.signature])])
+    return { key, inherited }
+  }
+  const origins = new Set(items.map(describe).filter(item => !item.inherited).map(item => item.key))
+  return items.filter((item) => {
+    const { key, inherited } = describe(item)
+    return !inherited || !origins.has(key)
+  })
+}
+
+/**
+ * Render a diff and check issues as a Markdown report. An inherited member is omitted
+ * when its change is identical to the reported change of the member it is expanded from.
+ */
 export function render(diff: CatalogDiff, options: RenderOptions = {}) {
   const { headCommit, issues = [] } = options
   const lines: string[] = [REPORT_MARKER, '']
@@ -316,9 +341,15 @@ export function render(diff: CatalogDiff, options: RenderOptions = {}) {
       if (entry.private) group.private = true
       return group
     }
-    for (const entry of diff.added) ensure(entry).added.push({ entry })
-    for (const item of diff.modified) ensure(item.head).modified.push(toModifiedItem(item))
-    for (const entry of diff.removed) ensure(entry).removed.push({ entry })
+    for (const entry of omitInheritedDuplicates(diff.added, entry => [entry])) {
+      ensure(entry).added.push({ entry })
+    }
+    for (const item of omitInheritedDuplicates(diff.modified, item => [item.base, item.head])) {
+      ensure(item.head).modified.push(toModifiedItem(item))
+    }
+    for (const entry of omitInheritedDuplicates(diff.removed, entry => [entry])) {
+      ensure(entry).removed.push({ entry })
+    }
 
     for (const mod of [...byModule.keys()].sort()) {
       const group = byModule.get(mod)!

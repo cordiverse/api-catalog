@@ -340,6 +340,36 @@ describe('render', () => {
     ].join('\n'))
   })
 
+  it('omits inherited members whose change duplicates the change of their original member', () => {
+    const source = (type: string) => `
+      /** Fiber class. */
+      export class Fiber {
+        /** Register an effect. */
+        effect(x: ${type}): void {}
+      }
+      export interface Context extends Pick<Fiber, 'effect'> {}
+    `
+    const base = catalog({ foo: { 'index.ts': source('number') } })
+    const head = catalog({ foo: { 'index.ts': source('string') } })
+
+    expect(render(diff(base, head))).toBe([
+      '<!-- api-catalog -->',
+      '',
+      '## `foo`',
+      '',
+      '### Modified',
+      '',
+      '```ts',
+      'interface Fiber {',
+      '  // packages/foo/src/index.ts:5',
+      '  // effect(x: number): void',
+      '  effect(x: string): void',
+      '}',
+      '```',
+      '',
+    ].join('\n'))
+  })
+
   it('renders API check issues as a linked table', () => {
     const head = catalog({
       foo: {
