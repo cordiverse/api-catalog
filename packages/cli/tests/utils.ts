@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { afterAll } from 'vitest'
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+// The TypeScript package of this repository, which fixture repositories install as their own.
+const typescript = dirname(createRequire(import.meta.url).resolve('typescript/package.json'))
 const tempDirs: string[] = []
 
 afterAll(() => {
@@ -28,7 +29,7 @@ export function git(cwd: string, args: string[]) {
 
 /**
  * Create a committed Git workspace with the package `foo`, whose module specifier resolves to
- * its sources through the `paths` of the root `tsconfig.json`, and the given files.
+ * its sources through the `paths` of the root `tsconfig.json`, the given files and an installed TypeScript.
  */
 export function createFixtureRepo(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'api-catalog-docs-'))
@@ -41,7 +42,6 @@ export function createFixtureRepo(files: Record<string, string>) {
         module: 'nodenext',
         moduleResolution: 'nodenext',
         strict: true,
-        types: ['node'],
         paths: { foo: ['./packages/foo/src/index.ts'] },
       },
     }),
@@ -58,6 +58,7 @@ export function createFixtureRepo(files: Record<string, string>) {
   git(dir, ['init', '-b', 'main'])
   git(dir, ['add', '.'])
   git(dir, ['commit', '-m', 'init'])
-  symlinkSync(join(repoRoot, 'node_modules'), join(dir, 'node_modules'), 'junction')
+  mkdirSync(join(dir, 'node_modules'), { recursive: true })
+  symlinkSync(typescript, join(dir, 'node_modules/typescript'), 'junction')
   return dir
 }

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { type ArtifactClient, ArtifactNotFoundError } from '@actions/artifact'
 import { DOCS_SCHEMA_VERSION, REPORT_MARKER, SCHEMA_VERSION } from '@cordisjs/api-catalog-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,8 @@ import { runCommentAction } from '../src/comment.ts'
 import { runBuildAction } from '../src/build.ts'
 import { runPrAction } from '../src/pr.ts'
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+// The TypeScript package of this repository, which fixture repositories install as their own.
+const typescript = dirname(createRequire(import.meta.url).resolve('typescript/package.json'))
 const tempDirs: string[] = []
 const savedEnv = { ...process.env }
 
@@ -69,7 +70,8 @@ function createFixtureRepo(baseCode: string, headCode: string) {
   git(dir, ['add', '.'])
   git(dir, ['commit', '-m', 'head'])
 
-  symlinkSync(join(repoRoot, 'node_modules'), join(dir, 'node_modules'), 'junction')
+  mkdirSync(join(dir, 'node_modules'), { recursive: true })
+  symlinkSync(typescript, join(dir, 'node_modules/typescript'), 'junction')
   return dir
 }
 
