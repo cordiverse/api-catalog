@@ -344,6 +344,30 @@ class Extractor {
     return { file: relative(this.root, sourceFile.fileName).split(sep).join('/'), line: line + 1 }
   }
 
+  /**
+   * The 1-based last line of a declaration. A function-like declaration extends over the
+   * declarations of the same kind and name that directly follow it, which are its other
+   * overloads and its implementation.
+   */
+  private endLine(decl: ts.Node) {
+    const { ts } = this
+    const sourceFile = decl.getSourceFile()
+    let last = decl
+    const parent = decl.parent as ts.Node | undefined
+    const siblings: readonly ts.Node[] | undefined = !parent ? undefined
+      : ts.isSourceFile(parent) || ts.isModuleBlock(parent) ? parent.statements
+        : ts.isClassLike(parent) || ts.isInterfaceDeclaration(parent) || ts.isTypeLiteralNode(parent) ? parent.members
+          : undefined
+    if (siblings && ts.isFunctionLike(decl)) {
+      const key = (node: ts.Node) => `${node.kind}\0${(node as ts.NamedDeclaration).name?.getText(sourceFile) ?? ''}`
+      const name = key(decl)
+      for (let i = siblings.indexOf(decl) + 1; i < siblings.length && key(siblings[i]) === name; i++) {
+        last = siblings[i]
+      }
+    }
+    return sourceFile.getLineAndCharacterOfPosition(last.getEnd()).line + 1
+  }
+
   private commentText(comment: string | ts.NodeArray<ts.JSDocComment> | undefined): string {
     if (!comment) return ''
     if (typeof comment === 'string') return comment.trim()
@@ -1074,7 +1098,7 @@ class Extractor {
   }
 
   private add(
-    entry: Omit<ApiEntry, 'id' | 'file' | 'line'>,
+    entry: Omit<ApiEntry, 'id' | 'file' | 'line' | 'endLine'>,
     primary: ts.Node,
     pkg?: WorkspacePackage,
     decls?: Declaration[],
@@ -1093,6 +1117,7 @@ class Extractor {
       ...(ownerPkg?.private ? { private: true } : {}),
       signature: this.relativize(entry.signature),
       ...this.location(primary),
+      endLine: this.endLine(primary),
     }
     this.entries.set(id, fullEntry)
     if (docSource?.decls.length) this.docSources.set(id, docSource)

@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import type * as ts from 'typescript'
 import type { ApiDoc, ApiDocParam, ApiDocTag, ApiEntry, DocsCatalog, DocsEntry, EventMode } from './types.ts'
 import { DOCS_SCHEMA_VERSION } from './types.ts'
@@ -334,12 +335,22 @@ export class DocExtractor {
 }
 
 const DOCS_ENTRY_KEYS = [
-  'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line',
+  'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line', 'endLine',
   'stability', 'tag', 'deprecated', 'hidden', 'augmented', 'origin', 'signature', 'references', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
 ] as const satisfies readonly (keyof DocsEntry)[]
 
+/** Options of {@link createDocsCatalog}. */
+export interface DocsCatalogOptions {
+  /**
+   * The directory of the workspace relative to the root of its repository, in POSIX form, such
+   * as `packages/foo`; empty when the workspace is the repository root. It prefixes the file of
+   * every entry, so that the file is relative to the repository root.
+   */
+  subdir?: string
+}
+
 /** Create the documentation catalog from the non-internal entries of public packages in a catalog. */
-export function createDocsCatalog(entries: readonly ApiEntry[], sourceCommit: string): DocsCatalog {
+export function createDocsCatalog(entries: readonly ApiEntry[], sourceCommit: string, options: DocsCatalogOptions = {}): DocsCatalog {
   const result: Record<string, DocsEntry> = {}
   for (const entry of [...entries].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
     if (entry.stability === 'internal' || entry.private) continue
@@ -347,6 +358,7 @@ export function createDocsCatalog(entries: readonly ApiEntry[], sourceCommit: st
     for (const key of DOCS_ENTRY_KEYS) {
       if (entry[key] !== undefined) item[key] = entry[key]
     }
+    if (options.subdir) item.file = posix.join(options.subdir, entry.file)
     result[entry.id] = item as DocsEntry
   }
   return { schema_version: DOCS_SCHEMA_VERSION, source_commit: sourceCommit, entries: result }

@@ -273,6 +273,11 @@ export interface ApiEntry {
   file: string
   /** The 1-based line of the primary declaration. */
   line: number
+  /**
+   * The 1-based last line of the primary declaration, including the overloads and the
+   * implementation that directly follow it.
+   */
+  endLine: number
   /** The effective stability of the entry, which may be inherited from a container. */
   stability: Stability
   /** The stability tag of the entry itself, if any. */
@@ -420,10 +425,13 @@ export interface Catalog {
 /** The version of the documentation catalog format. */
 export const DOCS_SCHEMA_VERSION = 2
 
-/** An entry of the documentation catalog: the fields of {@link ApiEntry} needed to render its reference. */
+/**
+ * An entry of the documentation catalog: the fields of {@link ApiEntry} needed to render its
+ * reference, whose `file` is relative to the root of the repository.
+ */
 export type DocsEntry = Pick<
   ApiEntry,
-  | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
+  | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line' | 'endLine'
   | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'augmented' | 'origin' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 

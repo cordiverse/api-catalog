@@ -193,7 +193,13 @@ A reference resolves to the first entry found by:
 2. the entry that declares the symbol resolved by the TypeScript checker at the location of the comment;
 3. the entry whose path within the module of the documented entry equals the reference, with either separator for the last segment.
 
-The `build` command writes the non-internal entries of public (not `"private": true`) packages to `api-catalog.json` in the current directory, or to the file given by `--out`:
+The `build` command writes the non-internal entries of public (not `"private": true`) packages to `api-catalog.json` in the current directory, or to the file given by `--out`. The location of each entry refers to the commit `source_commit`:
+
+- `file`: the file of the primary declaration, relative to the root of the repository;
+- `line` and `endLine`: the first and last lines of the primary declaration, including the overloads and the implementation that directly follow it.
+
+For example, `https://github.com/<owner>/<repo>/blob/<source_commit>/<file>#L<line>-L<endLine>` is the permanent link to the source of an entry on GitHub.
+
 
 ```json
 {
@@ -208,6 +214,7 @@ The `build` command writes the non-internal entries of public (not `"private": t
       "kind": "method",
       "file": "packages/core/src/fiber.ts",
       "line": 861,
+      "endLine": 864,
       "stability": "experimental",
       "tag": "experimental",
       "signature": "restart(): void",

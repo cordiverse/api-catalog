@@ -679,6 +679,7 @@ describe('createDocsCatalog', () => {
       kind: 'method',
       file: 'packages/foo/src/index.ts',
       line: 5,
+      endLine: 5,
       stability: 'stable',
       signature: 'foo(x: number): void',
       doc: { summary: 'Foo.', params: [{ name: 'x', text: 'the value.' }] },

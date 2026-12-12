@@ -30,8 +30,10 @@ export function git(cwd: string, args: string[]) {
 /**
  * Create a committed Git workspace with the package `foo`, whose module specifier resolves to
  * its sources through the `paths` of the root `tsconfig.json`, the given files and an installed TypeScript.
+ *
+ * @param subdir - the directory of the workspace relative to the repository root
  */
-export function createFixtureRepo(files: Record<string, string>) {
+export function createFixtureRepo(files: Record<string, string>, subdir = '') {
   const dir = mkdtempSync(join(tmpdir(), 'api-catalog-docs-'))
   tempDirs.push(dir)
   const all: Record<string, string> = {
@@ -52,13 +54,13 @@ export function createFixtureRepo(files: Record<string, string>) {
     ...files,
   }
   for (const [path, content] of Object.entries(all)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true })
-    writeFileSync(join(dir, path), content)
+    mkdirSync(dirname(join(dir, subdir, path)), { recursive: true })
+    writeFileSync(join(dir, subdir, path), content)
   }
   git(dir, ['init', '-b', 'main'])
   git(dir, ['add', '.'])
   git(dir, ['commit', '-m', 'init'])
-  mkdirSync(join(dir, 'node_modules'), { recursive: true })
-  symlinkSync(typescript, join(dir, 'node_modules/typescript'), 'junction')
+  mkdirSync(join(dir, subdir, 'node_modules'), { recursive: true })
+  symlinkSync(typescript, join(dir, subdir, 'node_modules/typescript'), 'junction')
   return dir
 }

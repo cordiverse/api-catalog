@@ -40,4 +40,11 @@ describe('build', () => {
     expect(await main(['build', '--root', root, '--out', out])).toBe(0)
     expect(JSON.parse(readFileSync(out, 'utf8')).entries['foo:Foo#run']).toBeDefined()
   })
+
+  it('locates the entries of a workspace in a subdirectory relative to the repository root', async () => {
+    const root = createFixtureRepo({ 'packages/foo/src/index.ts': code }, 'workspace')
+    const out = join(root, 'out/catalog.json')
+    expect(await main(['build', '--root', join(root, 'workspace'), '--out', out])).toBe(0)
+    expect(JSON.parse(readFileSync(out, 'utf8')).entries['foo:Foo#run'].file).toBe('workspace/packages/foo/src/index.ts')
+  })
 })

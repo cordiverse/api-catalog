@@ -250,15 +250,17 @@ export function runPr(options: PrOptions): PrResult {
  * of its public packages and the commit of `HEAD`, to `options.out`.
  */
 export function runBuild(options: BuildOptions = {}): BuildResult {
-  const root = resolve(options.root ?? '.')
+  const root = realpathSync(resolve(options.root ?? '.'))
   const out = resolve(options.out ?? 'api-catalog.json')
-  let commit: string
+  let commit: string, toplevel: string
   try {
     commit = git(['rev-parse', 'HEAD'], root)
+    toplevel = realpathSync(git(['rev-parse', '--show-toplevel'], root))
   } catch (error) {
     throw new Error(`failed to resolve the HEAD commit of ${root}`, { cause: error })
   }
-  const catalog = createDocsCatalog(extract({ root, docs: true }).entries, commit)
+  const subdir = relative(toplevel, root).split(sep).join('/')
+  const catalog = createDocsCatalog(extract({ root, docs: true }).entries, commit, { subdir })
   output(JSON.stringify(catalog, null, 2), out)
   return { catalog, out }
 }

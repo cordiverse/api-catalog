@@ -105,6 +105,36 @@ describe('extract', () => {
     })
   })
 
+  it('locates the lines of a declaration with the overloads and the implementation that follow it', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': [
+          '/** A. */',
+          'export class A {',
+          '  /** One. */',
+          '  run(x: number): void',
+          '  run(x: string): void',
+          '  run(x: any) {',
+          '    return x',
+          '  }',
+          '  stop() {}',
+          '}',
+          '',
+          'export function f(x: number): void',
+          'export function f(x: string): void',
+          'export function f(x: any) {}',
+          'export const g = 1',
+        ].join('\n'),
+      },
+    }))
+    const lines = (id: string) => [result[id].line, result[id].endLine]
+    expect(lines('foo:A')).toEqual([2, 10])
+    expect(lines('foo:A#run')).toEqual([4, 8])
+    expect(lines('foo:A#stop')).toEqual([9, 9])
+    expect(lines('foo:f')).toEqual([12, 14])
+    expect(lines('foo:g')).toEqual([15, 15])
+  })
+
   it('catalogs a re-exported declaration once under its own package and tracks default alias', () => {
     const result = entries(catalog({
       core: { 'index.ts': 'export class Context {}' },
