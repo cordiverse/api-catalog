@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
 import { DocExtractor, formatPropertyName } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
@@ -40,7 +40,7 @@ const STABILITY_TAGS = ['internal', 'deprecated', 'experimental'] as const
 const STABILITY_TAG_SET = new Set<string>(STABILITY_TAGS)
 const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
 const BUILTIN_TYPE_PACKAGES = new Set(['typescript', '@types/node', 'undici-types'])
-const MODIFIER_TAGS = new Set(['experimental', 'internal'])
+const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
 const PROTOCOL_SYMBOL_RE = /^\[(Symbol\.|(?:Service|symbols)\.(?:init|invoke|metadata)\]$)/
 const MUTATING_ARRAY_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
 const DIRECTIVE_PREFIX_RE = /^\/\/\s*api-catalog:(.*)$/
@@ -55,6 +55,8 @@ class Extractor {
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private visited = new Set<ts.Declaration>()
   private docSources = new Map<string, DocSource>()
+  /** The non-internal members of enum entries, whose documentation is extracted with the entries. */
+  private enumMembers = new Map<string, { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[]>()
   private formatFlags: ts.TypeFormatFlags
   private packagesByDepth: WorkspacePackage[] = []
 
@@ -160,6 +162,14 @@ class Extractor {
       const entry = this.entries.get(id)!
       const doc = docs.extract(source.decls, entry.module)
       if (doc) entry.doc = doc
+      if (source.decls.some(decl => this.hasTag(decl, 'hidden'))) entry.hidden = true
+      const members = this.enumMembers.get(id)
+      if (members) {
+        entry.members = members.map(({ decl, member }) => {
+          const doc = docs.extractOwn([decl], entry.module)
+          return { ...member, ...(doc ? { doc } : {}) }
+        })
+      }
       if (!source.overloads) continue
       entry.overloads = source.overloads.map(({ signature, decls }): ApiOverload => {
         const doc = docs.extractOwn(decls, entry.module)
@@ -625,6 +635,14 @@ class Extractor {
     return PROTOCOL_SYMBOL_RE.test(name)
   }
 
+  /** Whether the JSDoc of a declaration, or of the statement declaring it, has a tag. */
+  private hasTag(node: ts.Node, name: string): boolean {
+    const { ts } = this
+    if (ts.getJSDocTags(node).some(tag => tag.tagName.text === name)) return true
+    const target = this.getJsDocTarget(node)
+    return target !== node && ts.getJSDocTags(target).some(tag => tag.tagName.text === name)
+  }
+
   private hasDeprecatedTag(node: ts.Node): boolean {
     const { ts } = this
     if (ts.getJSDocTags(node).some(tag => tag.tagName.text === 'deprecated')) return true
@@ -946,6 +964,7 @@ class Extractor {
     this.registerDeclEntry(entry, (symbol.declarations ?? []) as Declaration[], publicCallDecls.length ? publicCallDecls : decls, inherited)
 
     const memberInherited = stability === 'stable' ? undefined : stability
+    if (entry && kind === 'enum' && this.docs) this.collectEnumMembers(entry, primary as ts.EnumDeclaration, memberInherited)
     this.visitMembers(decls, module, path, name, pkg, memberInherited)
     if (symbol.flags & (this.ts.SymbolFlags.ValueModule | this.ts.SymbolFlags.NamespaceModule)) {
       for (const exported of this.checker.getExportsOfModule(symbol)) {
@@ -1011,6 +1030,22 @@ class Extractor {
     }
     visit(node)
     return found
+  }
+
+  private collectEnumMembers(entry: ApiEntry, decl: ts.EnumDeclaration, inherited?: Stability) {
+    const { ts } = this
+    const members: { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[] = []
+    for (const member of decl.members) {
+      const stability = this.getStabilityTag([member]) ?? inherited ?? 'stable'
+      if (stability === 'internal') continue
+      const name = ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) || ts.isNumericLiteral(member.name)
+        ? member.name.text
+        : this.print(member.name)
+      const value = member.initializer && this.print(member.initializer)
+      const hidden = this.hasTag(member, 'hidden')
+      members.push({ decl: member, member: { name, ...(value ? { value } : {}), stability, ...(hidden ? { hidden } : {}) } })
+    }
+    this.enumMembers.set(entry.id, members)
   }
 
   private visitMembers(

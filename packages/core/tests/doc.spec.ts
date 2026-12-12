@@ -284,6 +284,76 @@ describe('doc', () => {
     expect(result['foo:Fiber#stop'].overloads).toBeUndefined()
   })
 
+  it('extracts the non-internal members of enums with their documentation', () => {
+    const source = `
+      /** A state. */
+      export const enum State {
+        /** Waiting. */
+        PENDING,
+        ACTIVE = 'active',
+        /** @deprecated Use \`ACTIVE\`. */
+        RUNNING = 'running',
+        /** @internal */
+        HIDDEN,
+      }
+
+      /** @experimental */
+      export enum Mode {
+        A,
+        /** The second. */
+        B,
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:State'].members).toEqual([
+      { name: 'PENDING', stability: 'stable', doc: { summary: 'Waiting.' } },
+      { name: 'ACTIVE', value: "'active'", stability: 'stable' },
+      { name: 'RUNNING', value: "'running'", stability: 'deprecated', doc: { deprecated: 'Use `ACTIVE`.' } },
+    ])
+    expect(result['foo:Mode'].members).toEqual([
+      { name: 'A', stability: 'experimental' },
+      { name: 'B', stability: 'experimental', doc: { summary: 'The second.' } },
+    ])
+    expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:State'].members).toBeUndefined()
+  })
+
+  it('marks entries and enum members tagged @hidden', () => {
+    const source = `
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * The id.
+         * @experimental
+         * @hidden
+         */
+        id = 0
+        constructor(
+          /** @hidden */
+          public runtime: unknown,
+        ) {}
+        /** Stop. */
+        stop() {}
+      }
+
+      /** A state. */
+      export enum State {
+        A,
+        /** @hidden */
+        B,
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Fiber#id'].hidden).toBe(true)
+    expect(result['foo:Fiber#id'].doc).toEqual({ summary: 'The id.' })
+    expect(result['foo:Fiber#runtime'].hidden).toBe(true)
+    expect(result['foo:Fiber#stop'].hidden).toBeUndefined()
+    expect(result['foo:State'].members).toEqual([
+      { name: 'A', stability: 'stable' },
+      { name: 'B', stability: 'stable', hidden: true },
+    ])
+    expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#id'].hidden).toBeUndefined()
+  })
+
   it('omits documentation unless requested', () => {
     const result = entries(catalog({
       foo: {

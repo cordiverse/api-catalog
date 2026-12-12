@@ -143,6 +143,20 @@ export interface ApiOverload {
   doc?: ApiDoc
 }
 
+/** A non-internal member of an enum entry. */
+export interface ApiEnumMember {
+  /** The name of the member, such as `ACTIVE`. */
+  name: string
+  /** The initializer as written, such as `'host-module'`; absent for an implicit value. */
+  value?: string
+  /** The effective stability of the member, which may be inherited from the enum. */
+  stability: Exclude<Stability, 'internal'>
+  /** Whether the member is tagged `@hidden`, which omits it from the documentation. */
+  hidden?: boolean
+  /** The documentation of the member's own JSDoc comment. */
+  doc?: ApiDoc
+}
+
 /** A declaration that is reachable from an entry point of a package. */
 export interface ApiEntry {
   /** The unique identifier of the entry, such as `cordis:Context#use`. */
@@ -167,6 +181,12 @@ export interface ApiEntry {
   stability: Stability
   /** The stability tag of the entry itself, if any. */
   tag?: Exclude<Stability, 'stable'>
+  /**
+   * Whether the entry is tagged `@hidden`, which omits it from the members that the
+   * documentation of its container lists. It is not part of the API: {@link diff} ignores it.
+   * Extracted only with the `docs` option of {@link extract}.
+   */
+  hidden?: boolean
   /** The normalized signature, excluding comments and implementations. */
   signature: string
   /**
@@ -175,6 +195,11 @@ export interface ApiEntry {
    * option of {@link extract}.
    */
   overloads?: ApiOverload[]
+  /**
+   * The non-internal members of an enum, in declaration order. Extracted only with the `docs`
+   * option of {@link extract}; {@link diff} ignores it, as the signature contains the members.
+   */
+  members?: ApiEnumMember[]
   /** Whether this member was expanded from an `interface extends` clause. */
   inherited?: boolean
   /** Whether this top-level declaration is exported only via `export default`, not as a named export. */
@@ -273,7 +298,7 @@ export const DOCS_SCHEMA_VERSION = 1
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
-  | 'stability' | 'tag' | 'signature' | 'overloads' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'hidden' | 'signature' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

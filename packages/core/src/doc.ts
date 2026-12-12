@@ -14,7 +14,7 @@ export interface DocLinkResolver {
 type LinkNode = ts.JSDocLink | ts.JSDocLinkCode | ts.JSDocLinkPlain
 
 const EVENT_MODES = new Set<string>(['emit', 'parallel', 'serial', 'bail', 'waterfall'])
-const MODIFIER_TAGS = new Set(['experimental', 'internal'])
+const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
 const LINK_RE = /^\{@(link|linkcode|linkplain)\s+([^\s|}]+)\s*(?:\|\s*)?([\s\S]*?)\s*\}$/
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\/\S+/i
 const FENCE_RE = /^\s*(`{3,}|~{3,})/
@@ -315,7 +315,7 @@ export class DocExtractor {
 
 const DOCS_ENTRY_KEYS = [
   'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line',
-  'stability', 'tag', 'signature', 'overloads', 'inherited', 'defaultOnly', 'doc',
+  'stability', 'tag', 'hidden', 'signature', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
 ] as const satisfies readonly (keyof DocsEntry)[]
 
 /** Create the documentation catalog from the non-internal entries of public packages in a catalog. */
