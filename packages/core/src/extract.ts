@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
+import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidInstanceTag, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
 import { DocExtractor, formatPropertyName, orderDoc } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
@@ -187,6 +187,7 @@ class Extractor {
       const entry = this.entries.get(id)!
       const doc = docs.extract(source.decls, entry.module)
       if (doc) entry.doc = doc
+      if (entry.jsdoc?.instance) entry.doc = orderDoc({ ...entry.doc, instance: entry.jsdoc.instance })
       if (source.decls.some(decl => this.hasTag(decl, 'hidden'))) entry.hidden = true
       const references = this.resolveReferences(entry, source.decls[0])
       if (Object.keys(references).length) entry.references = references
@@ -669,6 +670,7 @@ class Extractor {
       && container?.stability === 'experimental'
 
     const expands: string[] = []
+    const invalidInstanceMap = new Map<string, InvalidInstanceTag>()
     for (const decl of decls) {
       const stabilityTags: ts.JSDocTag[] = []
       const seenStability = new Map<StabilityTag, number>()
@@ -703,6 +705,15 @@ class Extractor {
           const reference = this.commentText(tag.comment)
           if (!expands.includes(reference)) expands.push(reference)
         }
+        if (tagName === 'instance') {
+          const instance = this.commentText(tag.comment)
+          let reason: InvalidInstanceTag['reason'] | undefined
+          if (!/^[A-Za-z_$][\w$]*$/.test(instance)) reason = 'not-identifier'
+          else if (kind !== 'class' && kind !== 'interface') reason = 'not-class'
+          else if (meta.instance !== undefined && meta.instance !== instance) reason = 'conflict'
+          else meta.instance = instance
+          if (reason) invalidInstanceMap.set(`${reason}\0${instance}`, { name: instance, reason })
+        }
         if (isEvent && tagName === 'mode' && eventMode === undefined) {
           eventMode = this.commentText(tag.comment)
         }
@@ -729,6 +740,7 @@ class Extractor {
     }
 
     if (expands.length) meta.expands = expands
+    if (invalidInstanceMap.size) meta.invalidInstanceTags = [...invalidInstanceMap.values()]
     if (invalidModifierTags.size) meta.invalidModifierTags = [...invalidModifierTags].sort()
     if (typedTags.size) meta.typedTags = [...typedTags].sort()
     if (invalidParamMap.size) {

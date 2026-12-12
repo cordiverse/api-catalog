@@ -1214,6 +1214,36 @@ describe('check', () => {
     ])
   })
 
+  it('reports @instance tags that are not identifiers, not on classes or in conflict', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * A context.
+           * @instance ctx
+           * @instance context
+           */
+          export class Context {}
+          /**
+           * A fiber.
+           * @instance my fiber
+           */
+          export class Fiber {}
+          /**
+           * A function.
+           * @instance fn
+           */
+          export function run(): void {}
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'invalid-instance-tag').map(issue => issue.message)).toEqual([
+      'class foo:Context has @instance "context", which conflicts with another @instance tag.',
+      'class foo:Fiber has @instance "my fiber", which is not an identifier.',
+      'function foo:run has @instance "fn", which applies only to classes and interfaces.',
+    ])
+  })
+
   it('reports redundant, duplicate and shadowed stability tags with required exemptions', () => {
     const head = catalog({
       foo: {

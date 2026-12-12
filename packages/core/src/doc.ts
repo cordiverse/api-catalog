@@ -8,7 +8,7 @@ function autolink(id: string) {
   return /^[^\s<>]+$/.test(id) ? `<api:${id}>` : undefined
 }
 
-const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'expands', 'tags'] as const
+const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'instance', 'expands', 'tags'] as const
 
 /** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
 export function orderDoc(doc: ApiDoc): ApiDoc | undefined {
@@ -206,8 +206,9 @@ export class DocExtractor {
       } else if (name === 'example') {
         const text = trimLines(stripMargin(source.slice(tag.tagName.end, stop)))
         if (text) examples.push(text)
-      } else if (name === 'expand') {
-        // The extractor resolves `@expand` tags, as their code is taken from the declarations.
+      } else if (name === 'expand' || name === 'instance') {
+        // The extractor resolves `@expand` tags, as their code is taken from the declarations,
+        // and validates `@instance` tags, which apply only to classes and interfaces.
       } else if (!MODIFIER_TAGS.has(name)) {
         const text = render(tag.tagName.end, stop)
         if (name === 'mode' && doc.mode === undefined && EVENT_MODES.has(text)) doc.mode = text as EventMode

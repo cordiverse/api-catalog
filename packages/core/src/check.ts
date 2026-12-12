@@ -16,6 +16,7 @@ export type SuppressibleCheckRule =
   | 'deprecated-usage'
   | 'redundant-public'
   | 'invalid-expand-tag'
+  | 'invalid-instance-tag'
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
@@ -56,6 +57,7 @@ const SUPPRESSIBLE_RULES = new Set<string>([
   'deprecated-usage',
   'redundant-public',
   'invalid-expand-tag',
+  'invalid-instance-tag',
 ] satisfies SuppressibleCheckRule[])
 
 interface RawIssue extends CheckIssue {
@@ -109,6 +111,14 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
         ? `${entry.kind} ${entry.id} has @expand "${item.name}", which does not resolve to an entry.`
         : `${entry.kind} ${entry.id} has @expand "${item.name}", which is not a type alias or interface.`
       add('invalid-expand-tag', msg, `${item.reason}:${item.name}`)
+    }
+    for (const item of jsdoc.invalidInstanceTags ?? []) {
+      const msg = item.reason === 'not-identifier'
+        ? `${entry.kind} ${entry.id} has @instance "${item.name}", which is not an identifier.`
+        : item.reason === 'not-class'
+          ? `${entry.kind} ${entry.id} has @instance "${item.name}", which applies only to classes and interfaces.`
+          : `${entry.kind} ${entry.id} has @instance "${item.name}", which conflicts with another @instance tag.`
+      add('invalid-instance-tag', msg, `${item.reason}:${item.name}`)
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventMode) {
@@ -269,6 +279,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties.
  * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration; `@deprecated` may combine with `@experimental` or `@internal`.
  * - `invalid-expand-tag`: `@expand` tags must reference a type alias or interface, resolved against the containers of the entry or as an entry id.
+ * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
  * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.

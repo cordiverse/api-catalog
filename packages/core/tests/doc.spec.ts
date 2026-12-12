@@ -317,6 +317,24 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:State'].members).toBeUndefined()
   })
 
+  it('declares the names of instances by @instance', () => {
+    const source = `
+      /**
+       * A context.
+       * @instance ctx
+       */
+      export class Context {}
+      /** @instance options */
+      export interface Options {}
+      /** A fiber. */
+      export class Fiber {}
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Context'].doc).toEqual({ summary: 'A context.', instance: 'ctx' })
+    expect(result['foo:Options'].doc).toEqual({ instance: 'options' })
+    expect(result['foo:Fiber'].doc).toEqual({ summary: 'A fiber.' })
+  })
+
   it('shows the declarations of the types referenced by @expand', () => {
     const source = `
       /** A fiber. */

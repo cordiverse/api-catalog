@@ -54,6 +54,19 @@ export interface InvalidExpandTag {
   reason: 'unresolved' | 'not-type'
 }
 
+/** An invalid `@instance` tag found on an entry's JSDoc. */
+export interface InvalidInstanceTag {
+  /** The name written in `@instance`. */
+  name: string
+  /**
+   * Why the `@instance` tag is invalid:
+   * - `not-identifier`: the name is not an identifier;
+   * - `not-class`: the entry is not a class or interface;
+   * - `conflict`: the entry has another `@instance` tag with a different name.
+   */
+  reason: 'not-identifier' | 'not-class' | 'conflict'
+}
+
 /** A redundant stability tag found on an entry's JSDoc. */
 export interface RedundantStabilityTag {
   /** The redundant stability tag name. */
@@ -88,6 +101,10 @@ export interface JsDocMeta {
   expands?: string[]
   /** Invalid `@expand` tags (an unresolved reference, or a reference to an entry other than a type alias or interface). */
   invalidExpandTags?: InvalidExpandTag[]
+  /** The name declared by the first valid `@instance` tag. */
+  instance?: string
+  /** Invalid `@instance` tags (see {@link InvalidInstanceTag}). */
+  invalidInstanceTags?: InvalidInstanceTag[]
 }
 
 /** A `@param` tag of an entry's documentation. */
@@ -158,6 +175,12 @@ export interface ApiDoc {
   /** The dispatch mode declared by a valid `@mode` tag. */
   mode?: EventMode
   /**
+   * The conventional name of an instance of a class or interface, declared by an `@instance`
+   * tag, such as `ctx` for `Context`. Documentation names instance members after it, such as
+   * `ctx.use`.
+   */
+  instance?: string
+  /**
    * The types declared by the `@expand` tags of the entry, in source order. A reference is
    * resolved against the containers of the entry from the innermost one (so `Settled` and
    * `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is an entry id.
@@ -167,7 +190,7 @@ export interface ApiDoc {
   /**
    * The other block tags, in source order, excluding the modifier tags `@experimental`,
    * `@internal` and `@hidden`, which are reflected in {@link ApiEntry.stability} and
-   * {@link ApiEntry.hidden}, `@expand` and the tags above.
+   * {@link ApiEntry.hidden}, `@expand`, `@instance` and the tags above.
    */
   tags?: ApiDocTag[]
 }

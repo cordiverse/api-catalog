@@ -153,7 +153,7 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 ### Documentation
 
-The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden` and `@expand`. Text fields are Markdown with the comment margin removed.
+The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden`, `@expand` and `@instance`. Text fields are Markdown with the comment margin removed.
 
 An entry may also have the following fields, which are extracted only with the documentation:
 
@@ -161,6 +161,8 @@ An entry may also have the following fields, which are extracted only with the d
 - `hidden`: `true` when the entry is tagged with `@hidden`, which omits it from the members that the documentation of its container lists.
 
 An `@expand <reference>` tag shows the declaration of a type alias or interface in the documentation of the entry, such as `@expand Settled` on `Fiber#settled`. The reference is an entry id or a path resolved against the containers of the entry from the innermost one, so `Settled` and `Fiber.Settled` both resolve to `Fiber.Settled`. The `doc.expands` field lists the types in source order, each with its `id` and its `code`: the source text of its declarations without their JSDoc comments and the `export` and `declare` modifiers.
+
+An `@instance <name>` tag on a class or interface declares the conventional name of its instances, such as `@instance ctx` on `Context`, which the `doc.instance` field contains. Documentation names instance members after it, such as `ctx.use` for `Context#use`.
 
 An entry with more than one distinct public signature (implementation signatures excluded) also has an `overloads` field, which lists each signature, a line of `signature`, with the documentation of its own JSDoc comment. An overload without JSDoc content, such as one that shares the contract documented on the first overload, has no documentation of its own; documentation is never copied between overloads. The `doc` field of the entry remains the documentation of the entry as a whole.
 
@@ -223,6 +225,7 @@ Checks run on non-inherited entries:
 - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
 - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations (supporting dotted root paths such as `@param options.foo`) and must not repeat `public` or `protected` constructor parameter properties.
 - `invalid-expand-tag`: `@expand` tags must reference a type alias or interface.
+- `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
 - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration. `@deprecated` may combine with `@experimental` or `@internal`. Exempt: direct `@experimental` on underscore-prefixed members of `@experimental` containers, and `@deprecated` with a replacement message on members of `@deprecated` containers.
 - `invalid-event-mode`: every event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be publicly exported (at least via `export type`, and not `@internal`) from that package.
