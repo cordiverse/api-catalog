@@ -31,7 +31,7 @@ describe('build', () => {
     rmSync(dir, { recursive: true, force: true })
     expect(result.schema_version).toBe(DOCS_SCHEMA_VERSION)
     expect(result.source_commit).toBe(git(root, ['rev-parse', 'HEAD']))
-    expect(result.entries['foo:Foo#run'].doc).toEqual({ summary: 'Run with [`Foo#stop`](api:foo:Foo#stop).' })
+    expect(result.entries['foo:Foo#run'].doc).toEqual({ summary: 'Run with <api:foo:Foo#stop>.' })
   })
 
   it('writes the documentation catalog to the path given by --out', async () => {
