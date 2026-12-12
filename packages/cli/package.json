@@ -1,7 +1,7 @@
 {
   "name": "@cordisjs/api-catalog",
   "description": "Command line interface for API catalogs of TypeScript workspaces",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -37,6 +37,6 @@
     "cli"
   ],
   "dependencies": {
-    "@cordisjs/api-catalog-core": "^0.1.0"
+    "@cordisjs/api-catalog-core": "^0.2.0"
   }
 }
