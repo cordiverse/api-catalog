@@ -349,13 +349,13 @@ describe('render', () => {
               /**
                * Ping event.
                * @experimental
-               * @mode emit
+               * @dispatch emit
                */
               'plugin/ping'(): void
               /**
                * Pong event.
                * @experimental
-               * @mode emit
+               * @dispatch emit
                */
               'plugin/pong'(): void
             }

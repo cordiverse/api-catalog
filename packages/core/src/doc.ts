@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import type * as ts from 'typescript'
-import type { ApiDoc, ApiDocParam, ApiDocTag, ApiEntry, DocsCatalog, DocsEntry, EventMode } from './types.ts'
+import type { ApiDoc, ApiDocParam, ApiDocTag, ApiEntry, DocsCatalog, DocsEntry, EventDispatch } from './types.ts'
 import { DOCS_SCHEMA_VERSION } from './types.ts'
 import type { TypeScript } from './workspace.ts'
 
@@ -9,7 +9,7 @@ function autolink(id: string) {
   return /^[^\s<>]+$/.test(id) ? `<api:${id}>` : undefined
 }
 
-const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'instance', 'rename', 'expands', 'events', 'tags'] as const
+const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'dispatch', 'instance', 'rename', 'expands', 'events', 'tags'] as const
 
 /** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
 export function orderDoc(doc: ApiDoc): ApiDoc | undefined {
@@ -33,7 +33,7 @@ export interface DocLinkResolver {
 
 type LinkNode = ts.JSDocLink | ts.JSDocLinkCode | ts.JSDocLinkPlain
 
-const EVENT_MODES = new Set<string>(['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'])
+const DISPATCH_METHODS = new Set<string>(['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
 const LINK_RE = /^\{@(link|linkcode|linkplain)\s+([^\s|}]+)\s*(?:\|\s*)?([\s\S]*?)\s*\}$/
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\/\S+/i
@@ -212,7 +212,7 @@ export class DocExtractor {
         // and validates `@instance` and `@rename` tags.
       } else if (!MODIFIER_TAGS.has(name)) {
         const text = render(tag.tagName.end, stop)
-        if (name === 'mode' && doc.mode === undefined && EVENT_MODES.has(text)) doc.mode = text as EventMode
+        if (name === 'dispatch' && doc.dispatch === undefined && DISPATCH_METHODS.has(text)) doc.dispatch = text as EventDispatch
         else others.push({ name, text })
       }
     })

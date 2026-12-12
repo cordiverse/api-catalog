@@ -155,7 +155,7 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 ### Documentation
 
-The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden`, `@expand`, `@instance` and `@rename`. Text fields are Markdown with the comment margin removed.
+The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@dispatch` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden`, `@expand`, `@instance` and `@rename`. Text fields are Markdown with the comment margin removed.
 
 An entry may also have the following fields, which are extracted only with the documentation:
 
@@ -242,7 +242,7 @@ Checks run on non-inherited entries:
 - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
 - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
 - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration. `@deprecated` may combine with `@experimental` or `@internal`. Exempt: direct `@experimental` on underscore-prefixed members of `@experimental` containers, and `@deprecated` with a replacement message on members of `@deprecated` containers.
-- `invalid-event-mode`: every event must carry `@mode <emit|emitAsync|bail|bailAsync|cascade>`; `cascade` is the mode of exactly the events whose signature has a trailing `next` parameter.
+- `invalid-event-dispatch`: every event must carry `@dispatch <emit|emitAsync|bail|bailAsync|cascade>`, the method that dispatches it; `cascade` dispatches exactly the events whose signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be publicly exported (at least via `export type`, and not `@internal`) from that package.
 - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's non-internal public API signatures must be declared in its `dependencies`, `peerDependencies` or `optionalDependencies` (exempting `typescript`, `@types/node` and `undici-types`).
 - `cross-package-internal`: workspace packages must not access `private` members (via bracket notation) or `@internal` APIs declared in another workspace package.

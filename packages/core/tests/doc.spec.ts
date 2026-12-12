@@ -42,14 +42,14 @@ describe('doc', () => {
     })
   })
 
-  it('extracts deprecation messages, examples and event modes', () => {
+  it('extracts deprecation messages, examples and dispatch methods', () => {
     const result = entries(catalog({
       foo: {
         'index.ts': `
           export interface Events {
             /**
              * A task started.
-             * @mode emit
+             * @dispatch emit
              */
             'task/start'(name: string): void
           }
@@ -76,7 +76,7 @@ describe('doc', () => {
         `,
       },
     }, { docs: true }))
-    expect(result['foo:Events#"task/start"'].doc).toEqual({ summary: 'A task started.', mode: 'emit' })
+    expect(result['foo:Events#"task/start"'].doc).toEqual({ summary: 'A task started.', dispatch: 'emit' })
     expect(result['foo:Runner#run'].doc).toEqual({
       summary: 'Run the task.',
       deprecated: 'Use <api:foo:Runner#start> instead.',
@@ -678,7 +678,7 @@ describe('doc', () => {
             export interface Events {
               /**
                * Updated.
-               * @mode emit
+               * @dispatch emit
                */
               update(): void
             }
@@ -687,7 +687,7 @@ describe('doc', () => {
       },
     }, { docs: true }))
     expect(result['cordis:Fiber'].doc?.events).toEqual(['cordis:Fiber.Events'])
-    expect(result['cordis:Fiber.Events#update']).toMatchObject({ event: true, doc: { summary: 'Updated.', mode: 'emit' } })
+    expect(result['cordis:Fiber.Events#update']).toMatchObject({ event: true, doc: { summary: 'Updated.', dispatch: 'emit' } })
     expect(result['cordis:Fiber#on'].event).toBeUndefined()
   })
 

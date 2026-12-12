@@ -21,8 +21,8 @@ export type Stability = 'stable' | 'experimental' | 'internal'
  */
 export type StabilityTag = Exclude<Stability, 'stable'> | 'deprecated'
 
-/** The dispatch mode of an event (see {@link ApiEntry.event}). */
-export type EventMode = 'emit' | 'emitAsync' | 'bail' | 'bailAsync' | 'cascade'
+/** The method that dispatches an event, declared by `@dispatch` (see {@link ApiEntry.event}). */
+export type EventDispatch = 'emit' | 'emitAsync' | 'bail' | 'bailAsync' | 'cascade'
 
 /** The syntactic kind of an API entry. */
 export type ApiKind =
@@ -103,8 +103,8 @@ export interface JsDocMeta {
   redundantStabilityTags?: RedundantStabilityTag[]
   /** Whether the entry is an event (see {@link ApiEntry.event}). */
   isEvent?: boolean
-  /** The raw value of the first `@mode` tag, if any. */
-  eventMode?: string
+  /** The raw value of the first `@dispatch` tag, if any. */
+  eventDispatch?: string
   /** Whether an event declaration has a trailing `next` parameter. */
   eventHasNext?: boolean
   /** Whether the entry is an underscore-prefixed member on a non-internal class (requiring `private` rather than `@internal`). */
@@ -188,8 +188,8 @@ export interface ApiDoc {
   deprecated?: string
   /** The `@example` tags, as raw Markdown with inline links kept verbatim. */
   examples?: string[]
-  /** The dispatch mode declared by a valid `@mode` tag. */
-  mode?: EventMode
+  /** The dispatch method declared by a valid `@dispatch` tag. */
+  dispatch?: EventDispatch
   /**
    * The conventional name of an instance of a class or interface, declared by an `@instance`
    * tag, such as `ctx` for `Context`. Documentation names instance members after it, such as
@@ -315,7 +315,7 @@ export interface ApiEntry {
    * Whether the entry is an event: a method or property member of an event map, which is an
    * interface passed as the type argument of the `EventEmitter` of the package `cordis`, such as
    * `Events` in `Pick<EventEmitter<Events>, 'on'>`. Events dispatch rather than being called,
-   * and require a valid `@mode` tag.
+   * and require a valid `@dispatch` tag.
    */
   event?: boolean
   /** The normalized signature, excluding comments and implementations. */

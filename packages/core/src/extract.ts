@@ -816,7 +816,7 @@ class Extractor {
     const typedTags = new Set<string>()
     const invalidParamMap = new Map<string, InvalidParamTag>()
     const redundantStabilityMap = new Map<string, RedundantStabilityTag>()
-    let eventMode: string | undefined
+    let eventDispatch: string | undefined
 
     // Collect valid parameter names (and public/protected constructor parameter properties) for `@param` validation.
     let isCallable = false
@@ -914,8 +914,8 @@ class Extractor {
           else meta.rename = rename
           if (reason) invalidRenameMap.set(`${reason}\0${rename}`, { name: rename, reason })
         }
-        if (tagName === 'mode' && eventMode === undefined) {
-          eventMode = this.commentText(tag.comment)
+        if (tagName === 'dispatch' && eventDispatch === undefined) {
+          eventDispatch = this.commentText(tag.comment)
         }
       }
 
@@ -953,7 +953,7 @@ class Extractor {
         .sort((a, b) => a.tag.localeCompare(b.tag) || a.reason.localeCompare(b.reason))
     }
 
-    if (eventMode !== undefined) meta.eventMode = eventMode
+    if (eventDispatch !== undefined) meta.eventDispatch = eventDispatch
 
     return Object.keys(meta).length ? meta : undefined
   }

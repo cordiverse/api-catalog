@@ -366,7 +366,7 @@ describe('check', () => {
     ])
   })
 
-  it('validates the @mode of events, the members of the type arguments of the cordis EventEmitter', () => {
+  it('validates the @dispatch of events, the members of the type arguments of the cordis EventEmitter', () => {
     const head = catalog({
       cordis: {
         'index.ts': `
@@ -378,29 +378,29 @@ describe('check', () => {
           export interface Events {
             /**
              * Valid emit.
-             * @mode emit
+             * @dispatch emit
              */
             'ok/emit'(id: string): void
             /**
              * Valid cascade.
-             * @mode cascade
+             * @dispatch cascade
              */
             'ok/cascade'(id: string, next: () => void): void
             /** Missing mode. */
             'bad/missing'(id: string): void
             /**
              * Invalid mode value.
-             * @mode waterfall
+             * @dispatch waterfall
              */
             'bad/value'(id: string): void
             /**
              * Mismatched next.
-             * @mode emit
+             * @dispatch emit
              */
             'bad/next'(id: string, next: () => void): void
             /**
              * Missing next.
-             * @mode cascade
+             * @dispatch cascade
              */
             'bad/cascade'(id: string): void
             /**
@@ -457,13 +457,13 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['cordis:Events#"bad/cascade"', 'invalid-event-mode'],
-      ['cordis:Events#"bad/internal"', 'invalid-event-mode'],
-      ['cordis:Events#"bad/missing"', 'invalid-event-mode'],
-      ['cordis:Events#"bad/next"', 'invalid-event-mode'],
-      ['cordis:Events#"bad/value"', 'invalid-event-mode'],
-      ['cordis:Events#"foo/missing"', 'invalid-event-mode'],
-      ['foo:FooEvents#missing', 'invalid-event-mode'],
+      ['cordis:Events#"bad/cascade"', 'invalid-event-dispatch'],
+      ['cordis:Events#"bad/internal"', 'invalid-event-dispatch'],
+      ['cordis:Events#"bad/missing"', 'invalid-event-dispatch'],
+      ['cordis:Events#"bad/next"', 'invalid-event-dispatch'],
+      ['cordis:Events#"bad/value"', 'invalid-event-dispatch'],
+      ['cordis:Events#"foo/missing"', 'invalid-event-dispatch'],
+      ['foo:FooEvents#missing', 'invalid-event-dispatch'],
     ])
   })
 
