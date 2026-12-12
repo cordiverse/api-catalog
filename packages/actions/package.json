@@ -3,7 +3,7 @@
   "description": "GitHub Actions entry points for api-catalog",
   "private": true,
   "type": "module",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "engines": {
     "node": ">=24"
   },
@@ -11,7 +11,7 @@
   "dependencies": {
     "@actions/artifact": "^6.3.1",
     "@actions/core": "^3.0.1",
-    "@cordisjs/api-catalog": "^0.2.0",
-    "@cordisjs/api-catalog-core": "^0.2.0"
+    "@cordisjs/api-catalog": "^0.2.1",
+    "@cordisjs/api-catalog-core": "^0.2.1"
   }
 }
