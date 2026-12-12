@@ -14,6 +14,30 @@ describe('render', () => {
     ].join('\n'))
   })
 
+  it('renders the stability and the deprecation of an entry, omitting those of its container', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /**
+           * Experimental and deprecated.
+           * @experimental
+           * @deprecated
+           */
+          export class Old {
+            /** Inherited. */
+            inherited(): void {}
+          }
+        `,
+      },
+    })
+    expect(render(diff({ ...head, entries: [] }, head))).toContain([
+      '/** @experimental @deprecated */',
+      'export class Old {',
+      '  inherited(): void',
+      '}',
+    ].join('\n'))
+  })
+
   it('renders whole-added interfaces without per-member locations and keeps valid TypeScript syntax', () => {
     const base = catalog({
       foo: {

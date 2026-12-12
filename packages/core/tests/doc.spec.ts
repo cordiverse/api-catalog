@@ -85,7 +85,7 @@ describe('doc', () => {
         'Second form\n    runner.run()',
       ],
     })
-    expect(result['foo:Runner#stop'].stability).toBe('deprecated')
+    expect(result['foo:Runner#stop'].deprecated).toBe(true)
     expect(result['foo:Runner#stop'].doc).toBeUndefined()
   })
 
@@ -308,7 +308,7 @@ describe('doc', () => {
     expect(result['foo:State'].members).toEqual([
       { name: 'PENDING', stability: 'stable', doc: { summary: 'Waiting.' } },
       { name: 'ACTIVE', value: "'active'", stability: 'stable' },
-      { name: 'RUNNING', value: "'running'", stability: 'deprecated', doc: { deprecated: 'Use `ACTIVE`.' } },
+      { name: 'RUNNING', value: "'running'", stability: 'stable', deprecated: true, doc: { deprecated: 'Use `ACTIVE`.' } },
     ])
     expect(result['foo:Mode'].members).toEqual([
       { name: 'A', stability: 'experimental' },

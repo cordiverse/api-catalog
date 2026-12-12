@@ -27,16 +27,34 @@ describe('extract', () => {
             /** Own. @deprecated */
             own() {}
           }
+
+          /**
+           * C.
+           * @experimental
+           * @deprecated Use \`A\`.
+           */
+          export class C {
+            /** Inherited. */
+            inherited() {}
+            /** Own. @internal */
+            internal() {}
+          }
         `,
       },
     }))
     expect(result['foo:A#stable'].stability).toBe('stable')
     expect(result['foo:A#experimental'].stability).toBe('experimental')
-    expect(result['foo:A#deprecated'].stability).toBe('deprecated')
     expect(result['foo:A#internal'].stability).toBe('internal')
     expect(result['foo:A#_underscored'].stability).toBe('stable')
     expect(result['foo:B#inherited'].stability).toBe('experimental')
-    expect(result['foo:B#own'].stability).toBe('deprecated')
+    // Deprecation is independent of stability and is inherited from containers.
+    const status = (id: string) => [result[id].stability, !!result[id].deprecated]
+    expect(status('foo:A#stable')).toEqual(['stable', false])
+    expect(status('foo:A#deprecated')).toEqual(['stable', true])
+    expect(status('foo:B#own')).toEqual(['experimental', true])
+    expect(status('foo:C')).toEqual(['experimental', true])
+    expect(status('foo:C#inherited')).toEqual(['experimental', true])
+    expect(status('foo:C#internal')).toEqual(['internal', true])
   })
 
   it('includes protected members and excludes private members', () => {

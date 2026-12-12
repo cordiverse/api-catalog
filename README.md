@@ -131,16 +131,21 @@ Private members, `#private` members and declarations that are not exported are n
 
 Each entry has an identifier of the form `<module>:<path>`, such as `cordis:Context#use` for an instance member and `cordis:Service.init` for a static or namespace member.
 
-### Stability
+### Stability and Deprecation
+
+The stability and the deprecation of an entry are independent: an entry may be experimental and deprecated at once, which allows its removal without a major version.
+
+The `stability` field states how stable the entry is:
 
 | Stability | Condition |
 | --- | --- |
 | `internal` | The entry is tagged with `@internal`. |
-| `deprecated` | The entry is tagged with `@deprecated`. |
 | `experimental` | The entry is tagged with `@experimental`. |
-| `stable` | The entry has none of these tags. |
+| `stable` | The entry has neither tag. |
 
-An entry without these tags inherits the stability of its container, such as the class of a method, when that stability is not `stable`.
+`@internal` takes precedence over `@experimental` on the same declaration. An entry without either tag inherits the stability of its container, such as the class of a method, when that stability is not `stable`.
+
+The `deprecated` field is `true` when the entry or one of its containers is tagged with `@deprecated`, and absent otherwise. An overloaded callable is deprecated when any of its public overloads is.
 
 ### Signature
 
@@ -148,11 +153,16 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 ### Documentation
 
-The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental` and `@internal`. Text fields are Markdown with the comment margin removed.
+The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@mode` tags, together with the other block tags except `@experimental`, `@internal` and `@hidden`. Text fields are Markdown with the comment margin removed.
+
+An entry may also have the following fields, which are extracted only with the documentation:
+
+- `members`: the non-internal members of an enum in declaration order, each with its `name`, its initializer as written (`value`, absent for an implicit value), its `stability`, `deprecated` and `hidden` fields and the documentation of its own JSDoc comment (`doc`).
+- `hidden`: `true` when the entry is tagged with `@hidden`, which omits it from the members that the documentation of its container lists.
 
 An entry with more than one distinct public signature (implementation signatures excluded) also has an `overloads` field, which lists each signature, a line of `signature`, with the documentation of its own JSDoc comment. An overload without JSDoc content, such as one that shares the contract documented on the first overload, has no documentation of its own; documentation is never copied between overloads. The `doc` field of the entry remains the documentation of the entry as a whole.
 
-The documentation of an entry is taken from the first of its declarations that carries JSDoc content, which is a summary or a block tag other than `@experimental` and `@internal`:
+The documentation of an entry is taken from the first of its declarations that carries JSDoc content, which is a summary or a block tag other than `@experimental`, `@internal` and `@hidden`:
 
 - an overloaded callable takes the first public overload with content, which documents the shared contract;
 - a member expanded from an `extends` clause, including `Pick` and other mapped types, takes the declaration of the original member, such as `Fiber#effect` for `Context#effect`;
@@ -178,7 +188,7 @@ The `build` command writes the non-internal entries of public (not `"private": t
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "source_commit": "<commit of HEAD>",
   "entries": {
     "cordis:Fiber#restart": {
@@ -206,10 +216,10 @@ Checks run on non-inherited entries:
 
 - `exposed-underscore`: an exported class or function, or a non-private method or property, whose name starts with an underscore must be made private/unexported, tagged with `@deprecated`, tagged directly with `@experimental`, or (for standalone declarations, interface members and `@internal` class members) tagged with `@internal`. On non-internal classes, underscore-prefixed members must use `private` rather than `@internal`.
 - `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, and members on `Context` and `Events`) must carry JSDoc prose, `@see` or `@deprecated` (on the first public overload for overloaded declarations). Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, and constructors.
-- `invalid-tag-position`: modifier tags (`@experimental`, `@internal`) must not carry trailing text; place summary prose before the tag.
+- `invalid-tag-position`: modifier tags (`@experimental`, `@internal`, `@hidden`) must not carry trailing text; place summary prose before the tag.
 - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
 - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations (supporting dotted root paths such as `@param options.foo`) and must not repeat `public` or `protected` constructor parameter properties.
-- `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated, shadowed by a higher-precedence tag on the same declaration, or redundantly repeated from a container. Exempt: direct `@experimental` on underscore-prefixed members of `@experimental` containers, and `@deprecated` with a replacement message on members of `@deprecated` containers.
+- `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration. `@deprecated` may combine with `@experimental` or `@internal`. Exempt: direct `@experimental` on underscore-prefixed members of `@experimental` containers, and `@deprecated` with a replacement message on members of `@deprecated` containers.
 - `invalid-event-mode`: every event on `Events` must carry `@mode <emit|parallel|serial|bail|waterfall>`, matching whether the signature has a trailing `next` parameter.
 - `forgotten-export`: every same-package symbol referenced by a non-internal public API signature must be publicly exported (at least via `export type`, and not `@internal`) from that package.
 - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's non-internal public API signatures must be declared in its `dependencies`, `peerDependencies` or `optionalDependencies` (exempting `typescript`, `@types/node` and `undici-types`).

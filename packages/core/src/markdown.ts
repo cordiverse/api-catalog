@@ -1,6 +1,6 @@
 import type { CheckIssue } from './check.ts'
 import type { CatalogDiff, ChangeNature, ModifiedEntry } from './diff.ts'
-import type { ApiEntry, Stability } from './types.ts'
+import type { ApiEntry } from './types.ts'
 
 /** The marker that identifies a report comment. */
 export const REPORT_MARKER = '<!-- api-catalog -->'
@@ -31,8 +31,12 @@ interface ScopeNode {
   children: Map<string, ScopeNode>
 }
 
+/** The stability and deprecation of an entry, which determine its stability tags. */
+type Status = Pick<ApiEntry, 'stability' | 'deprecated'>
+
 interface ItemRenderOptions {
-  containerStability?: Stability
+  /** The status of the container in which the entry is rendered, whose tags the entry omits. */
+  container?: Status
   stripNamespaceLine?: boolean
   omitLocation?: boolean
   topLevel?: boolean
@@ -61,8 +65,12 @@ function block(lang: string, text: string) {
   return `${fence}${lang}\n${text}\n${fence}`
 }
 
-function stabilityTag(stability: Stability) {
-  return stability === 'stable' ? undefined : `/** @${stability} */`
+/** The stability tags of an entry, such as `/** @experimental @deprecated *\/`, omitting those of its container. */
+function stabilityTag(entry: Status, container?: Status) {
+  const tags: string[] = []
+  if (entry.stability !== 'stable' && entry.stability !== container?.stability) tags.push(`@${entry.stability}`)
+  if (entry.deprecated && !container?.deprecated) tags.push('@deprecated')
+  return tags.length ? `/** ${tags.join(' ')} */` : undefined
 }
 
 function ensureContainerBraces(line: string) {
@@ -116,13 +124,13 @@ function joinBlocks(blocks: string[][]) {
 
 function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   const { entry, base, changes, isStatic } = item
-  const { containerStability, stripNamespaceLine = false, omitLocation = false, topLevel = false } = options
+  const { container, stripNamespaceLine = false, omitLocation = false, topLevel = false } = options
   const lines: string[] = omitLocation ? [] : [`// ${entry.file}:${entry.line}`]
   const exportHead = topLevel && !entry.defaultOnly
 
   if (!base || !changes) {
-    const tag = stabilityTag(entry.stability)
-    if (tag && entry.stability !== containerStability) lines.push(tag)
+    const tag = stabilityTag(entry, container)
+    if (tag) lines.push(tag)
     lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
     return lines
   }
@@ -130,8 +138,8 @@ function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   const exportBase = topLevel && !base.defaultOnly
   const sigChanged = changes.includes('signature')
   const stabChanged = changes.includes('stability')
-  const oldTag = stabilityTag(base.stability)
-  const newTag = stabilityTag(entry.stability)
+  const oldTag = stabilityTag(base)
+  const newTag = stabilityTag(entry)
 
   if (sigChanged && !stabChanged) {
     if (newTag) lines.push(newTag)
@@ -222,7 +230,7 @@ function renderScope(node: ScopeNode, topLevel = false): string[][] {
       const sigLines = formatSignature(node.self.entry.signature, false, true, false, exportHead)
       const prefixLines = renderItemLines(node.self, { stripNamespaceLine: true, topLevel }).slice(0, -sigLines.length)
       const body = node.members.flatMap(member => renderItemLines(member, {
-        containerStability: wholeContainer ? node.self!.entry.stability : undefined,
+        container: wholeContainer ? node.self!.entry : undefined,
         omitLocation: wholeContainer,
       }))
       const merged: string[] = [...prefixLines]
@@ -313,7 +321,7 @@ function omitInheritedDuplicates<T>(items: T[], states: (item: T) => ApiEntry[])
   const describe = (item: T) => {
     const list = states(item)
     const { file, line, inherited } = list[list.length - 1]
-    const key = JSON.stringify([file, line, ...list.map(entry => [entry.stability, entry.signature])])
+    const key = JSON.stringify([file, line, ...list.map(entry => [entry.stability, !!entry.deprecated, entry.signature])])
     return { key, inherited }
   }
   const origins = new Set(items.map(describe).filter(item => !item.inherited).map(item => item.key))

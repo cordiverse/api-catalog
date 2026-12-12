@@ -62,6 +62,22 @@ describe('diff', () => {
     expect(result.modified.map(({ head, changes }) => [head.id, changes])).toEqual([['foo:A#foo', ['stability']]])
   })
 
+  it('detects the deprecation of an entry whose stability is unchanged', () => {
+    const result = compare(`
+      /** @experimental */
+      export function foo() {}
+    `, `
+      /**
+       * @experimental
+       * @deprecated
+       */
+      export function foo() {}
+    `)
+    expect(result.modified.map(({ base, head, changes }) => [base.stability, head.stability, head.deprecated, changes])).toEqual([
+      ['experimental', 'experimental', true, ['stability']],
+    ])
+  })
+
   it('omits changes that involve only internal entries', () => {
     const result = compare(`
       export class A {
@@ -1225,6 +1241,12 @@ describe('check', () => {
            * @experimental
            */
           export function multiTag(): void {}
+          /**
+           * Deprecation combines with a stability tag.
+           * @experimental
+           * @deprecated
+           */
+          export function combined(): void {}
           /**
            * Overloads with distinct stability tags on separate declarations are allowed.
            * @experimental

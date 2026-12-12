@@ -67,7 +67,7 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     issues.push({ rule, id: entry.id, file: entry.file, line: entry.line, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
   }
 
-  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && entry.stability !== 'deprecated' && entry.tag !== 'experimental') {
+  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && !entry.deprecated && entry.tag !== 'experimental') {
     if (entry.jsdoc?.privateRequired) {
       add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private or tag it with @experimental or @deprecated.`)
     } else if (entry.stability !== 'internal') {
@@ -256,10 +256,10 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  *
  * - `exposed-underscore`: underscore-prefixed classes, functions, methods and properties must be private/unexported, tagged with `@deprecated` or directly with `@experimental`, or (outside non-internal class members) tagged with `@internal`.
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
- * - `invalid-tag-position`: `@experimental` and `@internal` modifier tags must not carry trailing text.
+ * - `invalid-tag-position`: `@experimental`, `@internal` and `@hidden` modifier tags must not carry trailing text.
  * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
  * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties.
- * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated, shadowed on the same declaration, or redundantly repeated from a container.
+ * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration; `@deprecated` may combine with `@experimental` or `@internal`.
  * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.

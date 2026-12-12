@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability } from './types.ts'
+import { type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
 import { DocExtractor, formatPropertyName } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
@@ -36,8 +36,15 @@ interface DeclEntryInfo {
   partialDeprecated: boolean
 }
 
-const STABILITY_TAGS = ['internal', 'deprecated', 'experimental'] as const
-const STABILITY_TAG_SET = new Set<string>(STABILITY_TAGS)
+/** Stability tags in the order of precedence; `@deprecated` is independent of them. */
+const STABILITY_TAGS = ['internal', 'experimental'] as const
+const STABILITY_TAG_SET = new Set<string>([...STABILITY_TAGS, 'deprecated'])
+
+/** The stability and deprecation that a container passes to its members. */
+interface Inherited {
+  stability?: Exclude<Stability, 'stable'>
+  deprecated?: boolean
+}
 const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
 const BUILTIN_TYPE_PACKAGES = new Set(['typescript', '@types/node', 'undici-types'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
@@ -126,19 +133,18 @@ class Extractor {
       const isDefaultOnly = best.name === 'default'
       const isExportAssignment = symbol.declarations?.some(d => this.ts.isExportAssignment(d))
       const entryName = isDefaultOnly && symbol.name !== 'default' && !isExportAssignment ? symbol.name : best.name
-      this.visitSymbol(symbol, best.module, entryName, entryName, best.pkg, best.internal ? 'internal' : undefined, isDefaultOnly)
+      this.visitSymbol(symbol, best.module, entryName, entryName, best.pkg, best.internal ? { stability: 'internal' } : {}, isDefaultOnly)
     }
 
     for (const { module, targetName, decl, symbol, internal } of defaultAliases) {
-      const tag = internal ? 'internal' : this.getStabilityTag((symbol.declarations ?? []) as Declaration[])
-      const stability = tag ?? 'stable'
+      const status = this.getStatus((symbol.declarations ?? []) as Declaration[], internal ? { stability: 'internal' } : {})
+      if (internal) Object.assign(status, { stability: 'internal', tag: 'internal' })
       this.add({
         module,
         path: 'default',
         name: 'default',
         kind: 'variable',
-        stability,
-        tag,
+        ...status,
         signature: `export default ${targetName}`,
         defaultOnly: true,
       }, decl)
@@ -325,6 +331,26 @@ class Extractor {
     return STABILITY_TAGS.find(name => names.has(name))
   }
 
+  /**
+   * The stability and deprecation of an entry declared by `decls`:
+   * - the stability tag of the entry takes precedence over the stability of its container;
+   * - the entry is deprecated when its container is or any of `decls` is tagged with `@deprecated`.
+   */
+  private getStatus(decls: ts.Node[], inherited: Inherited) {
+    const tag = this.getStabilityTag(decls)
+    const stability: Stability = tag ?? inherited.stability ?? 'stable'
+    const deprecated = inherited.deprecated || decls.some(decl => this.ts.getJSDocTags(decl).some(tag => tag.tagName.text === 'deprecated'))
+    return { stability, tag, ...(deprecated ? { deprecated: true } : {}) }
+  }
+
+  /** The stability and deprecation that an entry passes to its members. */
+  private toInherited(entry: { stability: Stability; deprecated?: boolean }): Inherited {
+    return {
+      ...(entry.stability !== 'stable' ? { stability: entry.stability } : {}),
+      ...(entry.deprecated ? { deprecated: true } : {}),
+    }
+  }
+
   private hasModifier(decl: ts.Node, flag: ts.ModifierFlags) {
     return !!(this.ts.getCombinedModifierFlags(decl as ts.Declaration) & flag)
   }
@@ -455,11 +481,12 @@ class Extractor {
       required: boolean
       isEvent?: boolean
       privateRequired?: boolean
-      containerStability?: Stability
+      /** The stability and deprecation of the container whose tags the entry inherits. */
+      container?: Inherited
     },
   ): JsDocMeta | undefined {
     const { ts } = this
-    const { kind, name, required, isEvent = false, privateRequired = false, containerStability } = options
+    const { kind, name, required, isEvent = false, privateRequired = false, container } = options
     const meta: JsDocMeta = {}
     if (required) meta.required = true
     if (privateRequired) meta.privateRequired = true
@@ -514,11 +541,11 @@ class Extractor {
 
     const underscoreExperimentalExempt = UNDERSCORE_KINDS.has(kind)
       && name.startsWith('_')
-      && containerStability === 'experimental'
+      && container?.stability === 'experimental'
 
     for (const decl of decls) {
       const stabilityTags: ts.JSDocTag[] = []
-      const seenStability = new Map<Exclude<Stability, 'stable'>, number>()
+      const seenStability = new Map<StabilityTag, number>()
       for (const tag of this.getOwnJsDocTags(decl)) {
         const tagName = tag.tagName.text
         if (MODIFIER_TAGS.has(tagName) && this.commentText(tag.comment).length > 0) {
@@ -542,7 +569,7 @@ class Extractor {
           }
         }
         if (STABILITY_TAG_SET.has(tagName)) {
-          const stab = tagName as Exclude<Stability, 'stable'>
+          const stab = tagName as StabilityTag
           stabilityTags.push(tag)
           seenStability.set(stab, (seenStability.get(stab) ?? 0) + 1)
         }
@@ -556,21 +583,18 @@ class Extractor {
           redundantStabilityMap.set(`duplicate\0${stab}`, { tag: stab, reason: 'duplicate' })
         }
       }
-      if (seenStability.size > 1) {
-        const dominant = STABILITY_TAGS.find(stab => seenStability.has(stab))!
-        for (const stab of seenStability.keys()) {
-          if (stab !== dominant) {
-            redundantStabilityMap.set(`shadowed\0${stab}`, { tag: stab, reason: 'shadowed' })
-          }
-        }
+      // `@internal` shadows `@experimental`; `@deprecated` combines with either.
+      if (seenStability.has('internal') && seenStability.has('experimental')) {
+        redundantStabilityMap.set('shadowed\0experimental', { tag: 'experimental', reason: 'shadowed' })
       }
-      if (containerStability && containerStability !== 'stable' && seenStability.has(containerStability)) {
-        const exemptExperimental = containerStability === 'experimental' && underscoreExperimentalExempt
-        const exemptDeprecated = containerStability === 'deprecated'
-          && stabilityTags.some(t => t.tagName.text === 'deprecated' && this.commentText(t.comment).length > 0)
-        if (!exemptExperimental && !exemptDeprecated) {
-          redundantStabilityMap.set(`inherited\0${containerStability}`, { tag: containerStability, reason: 'inherited' })
-        }
+      const containerTag = container?.stability
+      if (containerTag && seenStability.has(containerTag) && !(containerTag === 'experimental' && underscoreExperimentalExempt)) {
+        redundantStabilityMap.set(`inherited\0${containerTag}`, { tag: containerTag, reason: 'inherited' })
+      }
+      // A `@deprecated` tag with a message is not redundant, as the message is specific to the entry.
+      const ownMessage = stabilityTags.some(t => t.tagName.text === 'deprecated' && this.commentText(t.comment).length > 0)
+      if (container?.deprecated && seenStability.has('deprecated') && !ownMessage) {
+        redundantStabilityMap.set('inherited\0deprecated', { tag: 'deprecated', reason: 'inherited' })
       }
     }
 
@@ -843,14 +867,14 @@ class Extractor {
     entry: ApiEntry | undefined,
     allDecls: Declaration[],
     publicDecls: Declaration[],
-    inherited?: Stability,
+    inherited: Inherited,
   ) {
     if (!entry) return
     const allDeprecated = entry.stability !== 'internal' && (
-      inherited === 'deprecated'
+      !!inherited.deprecated
       || (publicDecls.length > 1
         ? publicDecls.every(decl => this.hasDeprecatedTag(decl))
-        : entry.stability === 'deprecated')
+        : !!entry.deprecated)
     )
     const partialDeprecated = entry.stability !== 'internal'
       && !allDeprecated
@@ -897,7 +921,7 @@ class Extractor {
     path: string,
     name: string,
     pkg: WorkspacePackage,
-    inherited?: Stability,
+    inherited: Inherited = {},
     defaultOnly = false,
     fromContainer = false,
   ) {
@@ -933,8 +957,8 @@ class Extractor {
         : kind === 'enum'
           ? decls.find(decl => this.ts.isEnumDeclaration(decl))!
           : decls[0]
-    const tag = this.getStabilityTag(decls)
-    const stability = tag ?? inherited ?? 'stable'
+    const status = this.getStatus(decls, inherited)
+    const { stability } = status
     const docRequired = stability !== 'internal' && (kind === 'class' || kind === 'function' || kind === 'variable' || kind === 'enum')
     const docDecls = kind === 'class'
       ? [primary]
@@ -945,7 +969,7 @@ class Extractor {
       kind,
       name,
       required: docRequired,
-      containerStability: fromContainer ? inherited : undefined,
+      container: fromContainer ? inherited : undefined,
     })
     const mutableArrayParams = this.findMutableArrayParams(decls, functions)
     const entry = this.add({
@@ -953,8 +977,7 @@ class Extractor {
       path,
       name,
       kind,
-      stability,
-      tag,
+      ...status,
       signature,
       ...(defaultOnly ? { defaultOnly: true } : {}),
       ...(jsdoc ? { jsdoc } : {}),
@@ -963,7 +986,7 @@ class Extractor {
     const publicCallDecls = overloads.length ? overloads : functions
     this.registerDeclEntry(entry, (symbol.declarations ?? []) as Declaration[], publicCallDecls.length ? publicCallDecls : decls, inherited)
 
-    const memberInherited = stability === 'stable' ? undefined : stability
+    const memberInherited = this.toInherited(status)
     if (entry && kind === 'enum' && this.docs) this.collectEnumMembers(entry, primary as ts.EnumDeclaration, memberInherited)
     this.visitMembers(decls, module, path, name, pkg, memberInherited)
     if (symbol.flags & (this.ts.SymbolFlags.ValueModule | this.ts.SymbolFlags.NamespaceModule)) {
@@ -1032,18 +1055,18 @@ class Extractor {
     return found
   }
 
-  private collectEnumMembers(entry: ApiEntry, decl: ts.EnumDeclaration, inherited?: Stability) {
+  private collectEnumMembers(entry: ApiEntry, decl: ts.EnumDeclaration, inherited: Inherited) {
     const { ts } = this
     const members: { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[] = []
     for (const member of decl.members) {
-      const stability = this.getStabilityTag([member]) ?? inherited ?? 'stable'
+      const { stability, deprecated } = this.getStatus([member], inherited)
       if (stability === 'internal') continue
       const name = ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) || ts.isNumericLiteral(member.name)
         ? member.name.text
         : this.print(member.name)
       const value = member.initializer && this.print(member.initializer)
       const hidden = this.hasTag(member, 'hidden')
-      members.push({ decl: member, member: { name, ...(value ? { value } : {}), stability, ...(hidden ? { hidden } : {}) } })
+      members.push({ decl: member, member: { name, ...(value ? { value } : {}), stability, ...(deprecated ? { deprecated } : {}), ...(hidden ? { hidden } : {}) } })
     }
     this.enumMembers.set(entry.id, members)
   }
@@ -1054,7 +1077,7 @@ class Extractor {
     path: string,
     ownerName: string,
     pkg: WorkspacePackage,
-    inherited?: Stability,
+    inherited: Inherited,
   ) {
     const { ts } = this
     const groups = new Map<string, Declaration[]>()
@@ -1115,7 +1138,7 @@ class Extractor {
     module: string,
     path: string,
     name: string,
-    inherited?: Stability,
+    inherited: Inherited,
   ) {
     const { ts } = this
     const propDecls = (prop.declarations ?? []) as Declaration[]
@@ -1145,10 +1168,9 @@ class Extractor {
       const prefix = publicDecls[0] ? this.getModifierPrefix(publicDecls[0], readonly) : ''
       signature = `${prefix}${name}${optional}: ${this.checker.typeToString(propType, undefined, this.formatFlags)}`
     }
-    const tag = publicDecls.length ? this.getStabilityTag(publicDecls) : undefined
-    const stability = tag ?? inherited ?? 'stable'
+    const status = this.getStatus(publicDecls, inherited)
     const primary = publicDecls[0] ?? expr
-    this.add({ module, path, name, kind, stability, tag, signature, inherited: true }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
+    this.add({ module, path, name, kind, ...status, signature, inherited: true }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
   }
 
   private getMemberKind(decl: ts.Declaration): ApiKind {
@@ -1177,7 +1199,7 @@ class Extractor {
     pkg: WorkspacePackage,
     classDecl: ts.ClassDeclaration | undefined,
     isStatic: boolean,
-    inherited?: Stability,
+    inherited: Inherited,
   ) {
     const { ts } = this
     const kind = this.getMemberKind(group[0])
@@ -1209,8 +1231,8 @@ class Extractor {
       const optional = sameKind.some(decl => (decl as ts.PropertyDeclaration).questionToken) ? '?' : ''
       signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.checker.typeToString(type, undefined, this.formatFlags)}`
     }
-    const tag = this.getStabilityTag(publicDecls)
-    const stability = tag ?? inherited ?? 'stable'
+    const status = this.getStatus(publicDecls, inherited)
+    const { stability } = status
 
     const isEvent = ownerName === 'Events' && (kind === 'method' || kind === 'property')
     const isClassMember = publicDecls.some(decl => decl.parent && (ts.isClassDeclaration(decl.parent) || ts.isConstructorDeclaration(decl.parent)))
@@ -1225,7 +1247,7 @@ class Extractor {
       && !isProtocol
 
     const privateRequired = isClassMember
-      && inherited !== 'internal'
+      && inherited.stability !== 'internal'
       && name.startsWith('_')
       && (kind === 'method' || kind === 'property')
 
@@ -1235,7 +1257,7 @@ class Extractor {
       required: docRequired,
       isEvent,
       privateRequired,
-      containerStability: inherited,
+      container: inherited,
     })
     const mutableArrayParams = (kind === 'method' || kind === 'constructor' || kind === 'signature')
       ? this.findMutableArrayParams(publicDecls, sameKind, classDecl)
@@ -1246,8 +1268,7 @@ class Extractor {
       path,
       name,
       kind,
-      stability,
-      tag,
+      ...status,
       signature,
       ...(jsdoc ? { jsdoc } : {}),
       ...(mutableArrayParams.length ? { mutableArrayParams } : {}),

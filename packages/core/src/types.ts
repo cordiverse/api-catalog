@@ -2,17 +2,24 @@
  * The version of the catalog format. A catalog with a different version
  * cannot be compared with a catalog of this version.
  */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 /**
- * The stability of an API entry.
+ * The stability of an API entry, which is independent of its deprecation
+ * (see {@link ApiEntry.deprecated}). The tag of the entry takes precedence over the
+ * stability of its container.
  *
- * - `stable`: neither the entry nor its containers have a stability tag.
- * - `experimental`: the entry or its container is tagged with `@experimental`.
- * - `deprecated`: the entry or its container is tagged with `@deprecated`.
- * - `internal`: the entry or its container is tagged with `@internal`.
+ * - `stable`: neither the entry nor its containers are tagged with `@experimental` or `@internal`.
+ * - `experimental`: the entry, or its container without a tag on the entry, is tagged with `@experimental`.
+ * - `internal`: the entry, or its container without a tag on the entry, is tagged with `@internal`.
  */
-export type Stability = 'stable' | 'experimental' | 'deprecated' | 'internal'
+export type Stability = 'stable' | 'experimental' | 'internal'
+
+/**
+ * A JSDoc tag that sets the stability or the deprecation of an entry. `@internal` shadows
+ * `@experimental` on the same declaration; `@deprecated` combines with either.
+ */
+export type StabilityTag = Exclude<Stability, 'stable'> | 'deprecated'
 
 /** The dispatch mode of an event declared on `Events`. */
 export type EventMode = 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall'
@@ -42,7 +49,7 @@ export interface InvalidParamTag {
 /** A redundant stability tag found on an entry's JSDoc. */
 export interface RedundantStabilityTag {
   /** The redundant stability tag name. */
-  tag: Exclude<Stability, 'stable'>
+  tag: StabilityTag
   /** Why the stability tag is redundant. */
   reason: 'inherited' | 'duplicate' | 'shadowed'
 }
@@ -151,6 +158,8 @@ export interface ApiEnumMember {
   value?: string
   /** The effective stability of the member, which may be inherited from the enum. */
   stability: Exclude<Stability, 'internal'>
+  /** Whether the member or the enum is tagged with `@deprecated`. */
+  deprecated?: boolean
   /** Whether the member is tagged `@hidden`, which omits it from the documentation. */
   hidden?: boolean
   /** The documentation of the member's own JSDoc comment. */
@@ -181,6 +190,11 @@ export interface ApiEntry {
   stability: Stability
   /** The stability tag of the entry itself, if any. */
   tag?: Exclude<Stability, 'stable'>
+  /**
+   * Whether the entry or one of its containers is tagged with `@deprecated`. An overloaded
+   * callable is deprecated when any of its public overloads is.
+   */
+  deprecated?: boolean
   /**
    * Whether the entry is tagged `@hidden`, which omits it from the members that the
    * documentation of its container lists. It is not part of the API: {@link diff} ignores it.
@@ -292,13 +306,13 @@ export interface Catalog {
 }
 
 /** The version of the documentation catalog format. */
-export const DOCS_SCHEMA_VERSION = 1
+export const DOCS_SCHEMA_VERSION = 2
 
 /** An entry of the documentation catalog: the fields of {@link ApiEntry} needed to render its reference. */
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
-  | 'stability' | 'tag' | 'hidden' | 'signature' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'signature' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**
