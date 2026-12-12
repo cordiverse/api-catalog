@@ -208,7 +208,9 @@ class Extractor {
       }
       if (!source.overloads) continue
       entry.overloads = source.overloads.map(({ signature, decls }): ApiOverload => {
-        const doc = docs.extractOwn(decls, entry.module)
+        let doc = docs.extractOwn(decls, entry.module)
+        const expands = doc && this.overloadExpands(entry, decls)
+        if (expands?.length) doc = orderDoc({ ...doc, expands })
         const tagged = !entry.hidden && hidden(decls)
         return { signature: this.relativize(signature), ...(doc ? { doc } : {}), ...(tagged ? { hidden: tagged } : {}) }
       })
@@ -456,6 +458,24 @@ class Extractor {
       const target = this.entries.get(`${entry.module}:${container ? container + '.' : ''}${reference}`)
       if (target) return target
     }
+  }
+
+  /**
+   * The types declared by the `@expand` tags of the declarations of an overload, resolved
+   * against the containers of the entry, or of its origin for an inherited entry, as the tags
+   * are written there. Invalid tags are reported on the entry that declares them.
+   */
+  private overloadExpands(entry: ApiEntry, decls: readonly ts.Node[]): ApiDocExpand[] {
+    const base = (entry.origin && this.entries.get(entry.origin)) || entry
+    const ids: string[] = []
+    for (const decl of decls) {
+      for (const tag of this.getOwnJsDocTags(decl)) {
+        if (tag.tagName.text !== 'expand') continue
+        const target = this.resolveExpand(base, this.commentText(tag.comment))
+        if (target && (target.kind === 'type' || target.kind === 'interface') && !ids.includes(target.id)) ids.push(target.id)
+      }
+    }
+    return ids.map(id => ({ id, code: this.declarationCode(id) }))
   }
 
   /** The source text of the type alias and interface declarations of an entry (see {@link ApiDocExpand.code}). */

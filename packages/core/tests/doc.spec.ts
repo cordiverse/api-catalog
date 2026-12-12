@@ -372,6 +372,29 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#settled'].doc).toBeUndefined()
   })
 
+  it('shows the types expanded by an overload in its documentation', () => {
+    const source = `
+      export type Effect = () => void
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * Register an effect.
+         * @expand Effect
+         */
+        effect(setup: () => Effect): void
+        effect(setup: () => Promise<Effect>): Promise<void>
+        effect(setup: any): any {}
+      }
+      /** The context. */
+      export interface Context extends Pick<Fiber, 'effect'> {}
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    const expands = [{ id: 'foo:Effect', code: 'type Effect = () => void' }]
+    for (const id of ['foo:Fiber#effect', 'foo:Context#effect']) {
+      expect(result[id].overloads!.map(overload => overload.doc)).toEqual([{ summary: 'Register an effect.', expands }, undefined])
+    }
+  })
+
   it('maps the names in signatures to the entries that they refer to', () => {
     const result = entries(catalog({
       core: {

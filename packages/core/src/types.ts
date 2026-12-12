@@ -206,7 +206,8 @@ export interface ApiDoc {
    * The types declared by the `@expand` tags of the entry, in source order. A reference is
    * resolved against the containers of the entry from the innermost one (so `Settled` and
    * `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is an entry id.
-   * Only the documentation of an entry, not that of its overloads, contains this field. A member
+   * The documentation of an entry contains the types of the tags of all its declarations, and
+   * the documentation of an overload those of the tags of its own declarations. A member
    * expanded from an `extends` clause has the types of the member that it is expanded from
    * ({@link ApiEntry.origin}).
    */
