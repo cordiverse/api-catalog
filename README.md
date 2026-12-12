@@ -174,12 +174,12 @@ Inline links (`{@link X}`, `{@link X | text}`, `{@linkcode X}`, `{@linkplain X}`
 
 | Reference | Result |
 | --- | --- |
-| Non-internal entry | `[label](api:<entry id>)` |
-| Member of a non-internal enum | `[label](api:<enum id>.<member>)`, such as `api:cordis:FiberState.ACTIVE` |
+| Non-internal entry | `[label](api:<entry id>)`, or `<api:<entry id>>` without a label |
+| Member of a non-internal enum | `[label](api:<enum id>.<member>)`, or `<api:<enum id>.<member>>` without a label, such as `<api:cordis:FiberState.ACTIVE>` |
 | URL | `[label](url)`, or `<url>` without a label |
 | Other | `label` without a link |
 
-The label is the text after `|` (or after the first whitespace) when present, and the reference as written otherwise. A label taken from the reference, and every `{@linkcode}` label, is formatted as inline code; `{@linkplain}` labels are never formatted. Inline links inside code spans, fenced code blocks and `@example` are kept verbatim.
+The label is the text after `|` (or after the first whitespace) when present. A link to an entry without a label, except `{@linkplain}`, becomes an autolink, which leaves the label to the consumer: the documentation site shows the name of the entry, such as `fiber.state` or `FAILED`. Otherwise, the label is the reference as written; a label taken from the reference, and every `{@linkcode}` label, is formatted as inline code, and `{@linkplain}` labels are never formatted. Inline links inside code spans, fenced code blocks and `@example` are kept verbatim.
 
 A reference resolves to the first entry found by:
 

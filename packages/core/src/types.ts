@@ -123,14 +123,17 @@ export interface ApiDocTag {
  * Markdown fields contain the comment text with the comment margin (`*`) removed and
  * inline links (`{@link}`, `{@linkcode}`, `{@linkplain}`) rewritten as Markdown:
  *
- * - a reference to a non-internal entry becomes `[label](api:<entry id>)`;
+ * - a reference to a non-internal entry or enum member becomes `[label](api:<id>)` with a
+ *   label, and the autolink `<api:<id>>` without one (except for `{@linkplain}`), whose
+ *   label is left to the consumer, such as the name of the entry in the documentation;
  * - a URL becomes `[label](url)`, or `<url>` without a label;
  * - an unresolved reference becomes its label without a link.
  *
  * The label is the text after `|` (or after the first whitespace) when present, or the
- * reference as written otherwise. A reference written without a label, and every label of
+ * reference as written otherwise. A label taken from the reference, and every label of
  * `{@linkcode}`, is formatted as inline code; `{@linkplain}` labels are never formatted.
- * Inline links inside code spans and fenced code blocks are kept verbatim.
+ * Inline links inside code spans and fenced code blocks are kept verbatim. The leading
+ * reference of a `@see` tag is rendered like an inline link without a label.
  *
  * Fields without content are omitted.
  */

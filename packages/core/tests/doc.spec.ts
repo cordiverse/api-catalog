@@ -79,7 +79,7 @@ describe('doc', () => {
     expect(result['foo:Events#"task/start"'].doc).toEqual({ summary: 'A task started.', mode: 'emit' })
     expect(result['foo:Runner#run'].doc).toEqual({
       summary: 'Run the task.',
-      deprecated: 'Use [`Runner.start`](api:foo:Runner#start) instead.',
+      deprecated: 'Use <api:foo:Runner#start> instead.',
       examples: [
         '```ts\nrunner.run({@link Runner})\n  .then(() => {})\n```',
         'Second form\n    runner.run()',
@@ -135,16 +135,16 @@ describe('doc', () => {
     }, { docs: true }))
     expect(result['core:linked'].doc).toEqual({
       summary: [
-        'See [`Context#use`](api:core:Context#use), [the use method](api:core:Context#use), [`Context.helper`](api:core:Context.helper),',
-        '[Context](api:core:Context), [`helper`](api:core:helper) and `{@link Context}`.',
+        'See <api:core:Context#use>, [the use method](api:core:Context#use), <api:core:Context.helper>,',
+        '[Context](api:core:Context), <api:core:helper> and `{@link Context}`.',
         '',
         'Unresolved: `Missing`, `Context#missing`, `Hidden`, `missing`.',
         '',
         'URLs: [example](https://example.com/a) and <https://example.com/b>.',
       ].join('\n'),
       see: [
-        '[`Context.use`](api:core:Context#use)',
-        '[`Context.registry`](api:core:Context#registry) for the registry',
+        '<api:core:Context#use>',
+        '<api:core:Context#registry> for the registry',
         '<https://example.com/c> the spec',
         '`Missing`',
       ],
@@ -189,13 +189,13 @@ describe('doc', () => {
       },
     }, { docs: true }))
     expect(result['core:Context#effect'].doc).toEqual({
-      summary: 'Register an effect, see [`Fiber.dispose`](api:core:Fiber#dispose).',
+      summary: 'Register an effect, see <api:core:Fiber#dispose>.',
     })
     expect(result['core:Context#sleep'].doc).toEqual({
-      summary: 'Sleep. Requires [`Context.effect`](api:core:Context#effect).',
+      summary: 'Sleep. Requires <api:core:Context#effect>.',
     })
     expect(result['timer:Timer#sleep'].doc).toEqual({
-      see: ['[`Context.sleep`](api:core:Context#sleep)'],
+      see: ['<api:core:Context#sleep>'],
     })
   })
 
@@ -367,7 +367,7 @@ describe('doc', () => {
         `,
       },
     }, { docs: true }))
-    expect(result['foo:run'].doc).toEqual({ summary: 'See [`A`](api:foo:State.A), [`State.B`](api:foo:State.B) and `Hidden.C`.' })
+    expect(result['foo:run'].doc).toEqual({ summary: 'See [`A`](api:foo:State.A), <api:foo:State.B> and `Hidden.C`.' })
   })
 
   it('marks entries and enum members tagged @hidden', () => {

@@ -3,6 +3,11 @@ import type { ApiDoc, ApiDocParam, ApiDocTag, ApiEntry, DocsCatalog, DocsEntry, 
 import { DOCS_SCHEMA_VERSION } from './types.ts'
 import type { TypeScript } from './workspace.ts'
 
+/** An autolink `<api:<entry id>>`, if the id can be written in one. */
+function autolink(id: string) {
+  return /^[^\s<>]+$/.test(id) ? `<api:${id}>` : undefined
+}
+
 const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'expands', 'tags'] as const
 
 /** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
@@ -240,7 +245,7 @@ export class DocExtractor {
     }
     const id = this.resolveReference(reference, written, module)
     const rest = render(restStart, stop)
-    return (id ? `[${code(written)}](api:${id})` : code(written)) + (rest ? ' ' + rest : '')
+    return (id ? autolink(id) ?? `[${code(written)}](api:${id})` : code(written)) + (rest ? ' ' + rest : '')
   }
 
   /**
@@ -279,7 +284,9 @@ export class DocExtractor {
     const text = label || target
     const display = kind === 'linkplain' || (kind === 'link' && label) ? text : code(text)
     const id = link.name ? this.resolveReference(link.name, target, module) : this.resolvePath(target, module)
-    return id ? `[${display}](api:${id})` : display
+    if (!id) return display
+    // The label of a link without one is left to the documentation, which names the entry.
+    return (!label && kind !== 'linkplain' && autolink(id)) || `[${display}](api:${id})`
   }
 
   private symbolOf(name: ts.EntityName | ts.JSDocMemberName) {
