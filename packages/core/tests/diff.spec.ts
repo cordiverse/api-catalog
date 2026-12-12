@@ -26,6 +26,12 @@ describe('diff', () => {
     expect(result).toEqual({ added: [], removed: [], modified: [] })
   })
 
+  it('compares the members of a namespace merged into a declaration rather than the declaration', () => {
+    const result = compare('export class A {}\n', 'export class A {}\nexport namespace A {\n  export type B = string\n}\n')
+    expect(result.modified).toEqual([])
+    expect(result.added.map(entry => entry.id)).toEqual(['foo:A.B'])
+  })
+
   it('detects changes of signatures, including inferred types', () => {
     const result = compare(`
       export class A {

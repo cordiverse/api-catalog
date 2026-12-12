@@ -28,8 +28,19 @@ export interface CatalogDiff {
 }
 
 /**
- * Compare two catalogs. Changes that involve only internal entries are omitted,
- * and differences in locations or comments are not changes.
+ * Remove the bare header `namespace` from a signature with other lines. The header marks a
+ * declaration merged with a namespace, whose members are entries of their own.
+ */
+export function stripNamespaceHeader(signature: string) {
+  const lines = signature.split('\n').filter(line => line !== 'namespace')
+  return lines.length ? lines.join('\n') : signature
+}
+
+/**
+ * Compare two catalogs. Changes that involve only internal entries are omitted, and
+ * differences in locations or comments are not changes. Neither is the addition or the removal
+ * of a namespace merged into a declaration (see {@link stripNamespaceHeader}), as its members
+ * are compared as entries of their own.
  */
 export function diff(base: Catalog, head: Catalog): CatalogDiff {
   const baseEntries = new Map(base.entries.map(entry => [entry.id, entry]))
@@ -44,7 +55,7 @@ export function diff(base: Catalog, head: Catalog): CatalogDiff {
     if (previous.stability === 'internal' && entry.stability === 'internal') continue
     const changes: ChangeNature[] = []
     if (previous.stability !== entry.stability || !previous.deprecated !== !entry.deprecated) changes.push('stability')
-    if (previous.signature !== entry.signature || Boolean(previous.defaultOnly) !== Boolean(entry.defaultOnly)) changes.push('signature')
+    if (stripNamespaceHeader(previous.signature) !== stripNamespaceHeader(entry.signature) || Boolean(previous.defaultOnly) !== Boolean(entry.defaultOnly)) changes.push('signature')
     if (changes.length) result.modified.push({ base: previous, head: entry, changes })
   }
   for (const entry of base.entries) {

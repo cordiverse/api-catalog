@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import type { CheckIssue } from './check.ts'
-import type { CatalogDiff, ChangeNature, ModifiedEntry } from './diff.ts'
+import { type CatalogDiff, type ChangeNature, type ModifiedEntry, stripNamespaceHeader } from './diff.ts'
 import type { ApiEntry } from './types.ts'
 
 /** The marker that identifies a report comment. */
@@ -44,7 +44,6 @@ type Status = Pick<ApiEntry, 'stability' | 'deprecated'>
 interface ItemRenderOptions {
   /** The status of the container in which the entry is rendered, whose tags the entry omits. */
   container?: Status
-  stripNamespaceLine?: boolean
   omitLocation?: boolean
   topLevel?: boolean
 }
@@ -92,19 +91,21 @@ function prefixExport(line: string, shouldExport: boolean) {
   return `export ${line}`
 }
 
+/**
+ * Format the lines of a signature. The bare header `namespace` marks a declaration merged with a
+ * namespace, whose members are entries of their own; it is omitted when other lines remain, and
+ * otherwise becomes an empty namespace of the name.
+ */
 function formatSignature(
   signature: string,
+  name: string,
   isStatic?: boolean,
-  stripNamespaceLine = false,
   closeHeaders = true,
   shouldExport = false,
 ) {
-  let lines = signature.split('\n')
-  if (stripNamespaceLine) {
-    const filtered = lines.filter(line => line !== 'namespace')
-    if (filtered.length) lines = filtered
-  }
+  const lines = stripNamespaceHeader(signature).split('\n')
   return lines.map((line) => {
+    if (line === 'namespace') return prefixExport(`namespace ${name} {}`, shouldExport)
     if (isStatic) {
       return line.startsWith('protected ')
         ? 'protected static ' + line.slice('protected '.length)
@@ -131,14 +132,14 @@ function joinBlocks(blocks: string[][]) {
 
 function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   const { entry, base, changes, isStatic } = item
-  const { container, stripNamespaceLine = false, omitLocation = false, topLevel = false } = options
+  const { container, omitLocation = false, topLevel = false } = options
   const lines: string[] = omitLocation ? [] : [`// ${entry.file}:${entry.line}`]
   const exportHead = topLevel && !entry.defaultOnly
 
   if (!base || !changes) {
     const tag = stabilityTag(entry, container)
     if (tag) lines.push(tag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
+    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
     return lines
   }
 
@@ -150,17 +151,17 @@ function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
 
   if (sigChanged && !stabChanged) {
     if (newTag) lines.push(newTag)
-    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine, true, exportBase)) lines.push(`// ${line}`)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
+    for (const line of formatSignature(base.signature, base.name, isStatic, true, exportBase)) lines.push(`// ${line}`)
+    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
   } else if (stabChanged && !sigChanged) {
     if (oldTag) lines.push(`// ${oldTag}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
+    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
   } else {
     if (oldTag) lines.push(`// ${oldTag}`)
-    for (const line of formatSignature(base.signature, isStatic, stripNamespaceLine, true, exportBase)) lines.push(`// ${line}`)
+    for (const line of formatSignature(base.signature, base.name, isStatic, true, exportBase)) lines.push(`// ${line}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, isStatic, stripNamespaceLine, true, exportHead))
+    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
   }
 
   return lines
@@ -227,15 +228,15 @@ function renderScope(node: ScopeNode, topLevel = false): string[][] {
   const selfConsumed = mergeableIndex >= 0 || Boolean(selfIsBareNamespace)
 
   if (node.self && !selfConsumed) {
-    blocks.push(renderItemLines(node.self, { stripNamespaceLine: hasNamespaceChildren, topLevel }))
+    blocks.push(renderItemLines(node.self, { topLevel }))
   }
 
   if (node.members.length) {
     if (mergeableIndex >= 0 && node.self) {
       const wholeContainer = !node.self.base
       const exportHead = topLevel && !node.self.entry.defaultOnly
-      const sigLines = formatSignature(node.self.entry.signature, false, true, false, exportHead)
-      const prefixLines = renderItemLines(node.self, { stripNamespaceLine: true, topLevel }).slice(0, -sigLines.length)
+      const sigLines = formatSignature(node.self.entry.signature, node.self.entry.name, false, false, exportHead)
+      const prefixLines = renderItemLines(node.self, { topLevel }).slice(0, -sigLines.length)
       const body = node.members.flatMap(member => renderItemLines(member, {
         container: wholeContainer ? node.self!.entry : undefined,
         omitLocation: wholeContainer,

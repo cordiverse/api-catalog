@@ -142,6 +142,25 @@ describe('render', () => {
     ].join('\n'))
   })
 
+  it('omits the namespace merged into a declaration, whose members are listed on their own', () => {
+    const base = catalog({ foo: { 'index.ts': '/** Foo. */\nexport class Foo {}\n' } })
+    const head = catalog({
+      foo: { 'index.ts': '/** Foo. */\nexport class Foo {}\nexport interface Foo extends Error {}\nexport namespace Foo {\n  export type Item = string\n}\n' },
+    })
+    const output = render(diff(base, head))
+    expect(output).toContain([
+      '### Modified',
+      '',
+      '```ts',
+      '// packages/foo/src/index.ts:2',
+      '// export class Foo {}',
+      'export class Foo {}',
+      'export interface Foo extends Error {}',
+      '```',
+    ].join('\n'))
+    expect(output).not.toMatch(/namespace Foo \{\}|^namespace$/m)
+  })
+
   it('renders added, modified and removed APIs compactly in containers', () => {
     const base = catalog({
       foo: {
