@@ -255,6 +255,26 @@ describe('extract', () => {
     // External lib interfaces like PromiseLike are not expanded, and private members are excluded.
     expect(result['foo:Target#then']).toBeUndefined()
     expect(result['foo:Target#secret']).toBeUndefined()
+    // Expanded base types are represented by the inherited members, not by the signature.
+    expect(result['foo:Target'].signature).toBe('interface Target extends PromiseLike<void>')
+  })
+
+  it('omits the headers of merged interfaces whose base types are all expanded', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export class Service {
+            /** Get item. */
+            get(name: string): number { return 0 }
+          }
+          /** A. */
+          export class A<T = unknown> {}
+          export interface A<T = unknown> extends Pick<Service, 'get'> {}
+        `,
+      },
+    }))
+    expect(result['foo:A'].signature).toBe('class A<T = unknown>')
+    expect(result['foo:A#get']).toMatchObject({ inherited: true, signature: 'get(name: string): number' })
   })
 
   it('extracts export default expression assignments and default-only named declarations', () => {

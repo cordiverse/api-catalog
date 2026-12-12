@@ -545,6 +545,18 @@ class Extractor {
     return decl.modifiers?.filter((m): m is ts.Modifier => this.ts.isModifier(m) && !dropped.has(m.kind))
   }
 
+  /**
+   * The heritage clauses of an interface without the base types that are expanded into
+   * inherited members (see {@link shouldExpandHeritage}), which represent them.
+   */
+  private getInterfaceHeritage(decl: ts.InterfaceDeclaration) {
+    return decl.heritageClauses?.flatMap((clause) => {
+      if (clause.token !== this.ts.SyntaxKind.ExtendsKeyword) return [clause]
+      const types = clause.types.filter(expr => !this.shouldExpandHeritage(this.checker.getTypeAtLocation(expr), expr))
+      return types.length ? [this.ts.factory.updateHeritageClause(clause, types)] : []
+    }) ?? []
+  }
+
   private getHeader(decl: ts.Declaration): string | undefined {
     const { factory } = this.ts
     const sourceFile = decl.getSourceFile()
@@ -552,7 +564,8 @@ class Extractor {
       const { name, typeParameters, heritageClauses } = decl
       return this.print(factory.updateClassDeclaration(decl, this.keepModifiers(decl), name, typeParameters, heritageClauses, []), sourceFile)
     } else if (this.ts.isInterfaceDeclaration(decl)) {
-      const { name, typeParameters, heritageClauses } = decl
+      const { name, typeParameters } = decl
+      const heritageClauses = this.getInterfaceHeritage(decl)
       return this.print(factory.updateInterfaceDeclaration(decl, this.keepModifiers(decl), name, typeParameters, heritageClauses, []), sourceFile)
     } else if (this.ts.isTypeAliasDeclaration(decl)) {
       return this.print(factory.updateTypeAliasDeclaration(decl, this.keepModifiers(decl), decl.name, decl.typeParameters, decl.type), sourceFile)
@@ -1148,9 +1161,15 @@ class Extractor {
     const decls = [...overloads.length ? overloads : functions, ...others]
     // Declarations merged from other files, such as module augmentations, are
     // sorted so that the signature does not depend on the order of the program.
-    // A bare augmentation header adds nothing to the signature of its container.
+    // A bare interface header, such as that of an augmentation or of an interface whose base
+    // types are all expanded, adds nothing to the signature of its container.
+    const bare = (decl: Declaration) => this.ts.isInterfaceDeclaration(decl) && !this.getInterfaceHeritage(decl).length
     let headers = [...new Set(others.map(decl => this.getHeader(decl)!).filter(Boolean))].sort()
-    if (headers.length > 1) headers = headers.filter(header => !/^interface [\w$]+$/.test(header))
+    if (headers.length > 1) {
+      const bareHeaders = new Set(others.filter(bare).map(decl => this.getHeader(decl)))
+      const filtered = headers.filter(header => !bareHeaders.has(header))
+      if (filtered.length) headers = filtered
+    }
     const fnName = symbol.name === 'default'
       ? (functions[0] as ts.FunctionDeclaration | undefined)?.name?.text ?? ''
       : symbol.name

@@ -115,7 +115,7 @@ The definitions and sources of the actions are in [`packages/actions`](packages/
 
 ## Catalog
 
-The catalog contains every declaration that is reachable from an entry point of a workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types.
+The catalog contains every declaration that is reachable from an entry point of a workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types. These members represent the expanded base types, which the signature of the interface therefore omits: `interface Context extends Pick<Fiber, 'effect'>` contributes the member `Context#effect` and no line to the signature of `Context`.
 
 The `api-catalog` field in the root `package.json` may override the workspace package globs:
 
@@ -149,7 +149,7 @@ The `deprecated` field is `true` when the entry or one of its containers is tagg
 
 ### Signature
 
-The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API.
+The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API. A namespace merged into a declaration adds the line `namespace` to its signature; reports omit this line when the signature has other lines, and the addition or removal of the namespace alone is not a change, as its members are compared as entries of their own.
 
 ### Documentation
 
