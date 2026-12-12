@@ -257,12 +257,12 @@ __metadata:
   dependencies:
     "@actions/artifact": "npm:^6.3.1"
     "@actions/core": "npm:^3.0.1"
-    "@cordisjs/api-catalog": "npm:^0.2.1"
-    "@cordisjs/api-catalog-core": "npm:^0.2.1"
+    "@cordisjs/api-catalog": "npm:^0.2.2"
+    "@cordisjs/api-catalog-core": "npm:^0.2.2"
   languageName: unknown
   linkType: soft
 
-"@cordisjs/api-catalog-core@npm:^0.2.1, @cordisjs/api-catalog-core@workspace:packages/core":
+"@cordisjs/api-catalog-core@npm:^0.2.2, @cordisjs/api-catalog-core@workspace:packages/core":
   version: 0.0.0-use.local
   resolution: "@cordisjs/api-catalog-core@workspace:packages/core"
   dependencies:
@@ -272,11 +272,11 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@cordisjs/api-catalog@npm:^0.2.1, @cordisjs/api-catalog@workspace:packages/cli":
+"@cordisjs/api-catalog@npm:^0.2.2, @cordisjs/api-catalog@workspace:packages/cli":
   version: 0.0.0-use.local
   resolution: "@cordisjs/api-catalog@workspace:packages/cli"
   dependencies:
-    "@cordisjs/api-catalog-core": "npm:^0.2.1"
+    "@cordisjs/api-catalog-core": "npm:^0.2.2"
   bin:
     api-catalog: lib/bin.js
   languageName: unknown

@@ -1,7 +1,7 @@
 {
   "name": "@cordisjs/api-catalog-core",
   "description": "Extract, compare and check the public API of a TypeScript workspace",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
