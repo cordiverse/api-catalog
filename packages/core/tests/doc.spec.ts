@@ -629,6 +629,39 @@ describe('doc', () => {
     expect(result['foo:Fiber#run'].overloads!.some(overload => overload.hidden)).toBe(false)
   })
 
+  it('marks overloads tagged @deprecated, and deprecates an entry whose overloads are all tagged', () => {
+    const source = `
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * Register an effect.
+         * @deprecated Use the other form.
+         */
+        effect(setup: () => void): void
+        effect(setup: () => Promise<void>): Promise<void>
+        effect(setup: any): any {}
+        /** @deprecated */
+        run(a: string): void
+        /** @deprecated */
+        run(a: number): void
+        run(a: any) {}
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Fiber#effect'].deprecated).toBeUndefined()
+    expect(result['foo:Fiber#effect'].deprecatedOverloads).toEqual(['effect(setup: () => void): void'])
+    expect(result['foo:Fiber#effect'].doc).toEqual({ summary: 'Register an effect.' })
+    expect(result['foo:Fiber#effect'].overloads).toEqual([
+      { signature: 'effect(setup: () => void): void', doc: { summary: 'Register an effect.', deprecated: 'Use the other form.' }, deprecated: true },
+      { signature: 'effect(setup: () => Promise<void>): Promise<void>' },
+    ])
+    expect(result['foo:Fiber#run'].deprecated).toBe(true)
+    expect(result['foo:Fiber#run'].deprecatedOverloads).toBeUndefined()
+    expect(result['foo:Fiber#run'].overloads!.some(overload => overload.deprecated)).toBe(false)
+    // The deprecated overloads are recorded without documentation, for the comparison of catalogs.
+    expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#effect'].deprecatedOverloads).toEqual(['effect(setup: () => void): void'])
+  })
+
   it('omits documentation unless requested', () => {
     const result = entries(catalog({
       foo: {

@@ -191,7 +191,11 @@ class Extractor {
     }
     for (const [id, source] of this.docSources) {
       const entry = this.entries.get(id)!
-      const doc = docs.extract(source.decls, entry.module)
+      let doc = docs.extract(source.decls, entry.module)
+      // The deprecation of some overloads is documented on those overloads, not on the entry.
+      if (doc?.deprecated !== undefined && entry.deprecatedOverloads) {
+        doc = orderDoc({ ...doc, deprecated: undefined })
+      }
       if (doc) entry.doc = doc
       if (entry.jsdoc?.instance) entry.doc = orderDoc({ ...entry.doc, instance: entry.jsdoc.instance })
       if (entry.jsdoc?.rename) entry.doc = orderDoc({ ...entry.doc, rename: entry.jsdoc.rename })
@@ -212,7 +216,9 @@ class Extractor {
         const expands = doc && this.overloadExpands(entry, decls)
         if (expands?.length) doc = orderDoc({ ...doc, expands })
         const tagged = !entry.hidden && hidden(decls)
-        return { signature: this.relativize(signature), ...(doc ? { doc } : {}), ...(tagged ? { hidden: tagged } : {}) }
+        const relative = this.relativize(signature)
+        const deprecated = !!entry.deprecatedOverloads?.includes(relative)
+        return { signature: relative, ...(doc ? { doc } : {}), ...(deprecated ? { deprecated } : {}), ...(tagged ? { hidden: tagged } : {}) }
       })
     }
     for (const [id, ids] of expanded) {
@@ -516,15 +522,32 @@ class Extractor {
   }
 
   /**
-   * The stability and deprecation of an entry declared by `decls`:
+   * The stability and deprecation of an entry declared by `decls`, with the public `overloads`
+   * of a callable entry:
    * - the stability tag of the entry takes precedence over the stability of its container;
-   * - the entry is deprecated when its container is or any of `decls` is tagged with `@deprecated`.
+   * - an entry with several overloads is deprecated when its container is, when all of its
+   *   overloads are, or when one of its other declarations is tagged with `@deprecated`, and
+   *   otherwise lists its deprecated overloads (`deprecatedOverloads`); an overload is
+   *   deprecated when all of its declarations are tagged;
+   * - another entry is deprecated when its container is or any of `decls` is tagged.
    */
-  private getStatus(decls: ts.Node[], inherited: Inherited) {
+  private getStatus(decls: ts.Node[], inherited: Inherited, overloads: Overload[] = []): Pick<ApiEntry, 'stability' | 'tag' | 'deprecated' | 'deprecatedOverloads'> {
     const tag = this.getStabilityTag(decls)
     const stability: Stability = tag ?? inherited.stability ?? 'stable'
-    const deprecated = inherited.deprecated || decls.some(decl => this.ts.getJSDocTags(decl).some(tag => tag.tagName.text === 'deprecated'))
-    return { stability, tag, ...(deprecated ? { deprecated: true } : {}) }
+    const tagged = (decl: ts.Node) => this.ts.getJSDocTags(decl).some(tag => tag.tagName.text === 'deprecated')
+    if (overloads.length < 2) {
+      const deprecated = inherited.deprecated || decls.some(tagged)
+      return { stability, tag, ...(deprecated ? { deprecated: true } : {}) }
+    }
+    const overloadDecls = new Set(overloads.flatMap(overload => overload.decls))
+    const deprecatedOverloads = overloads
+      .filter(overload => overload.decls.length && overload.decls.every(tagged))
+      .map(overload => overload.signature)
+    const deprecated = inherited.deprecated
+      || deprecatedOverloads.length === overloads.length
+      || decls.some(decl => !overloadDecls.has(decl) && tagged(decl))
+    if (deprecated) return { stability, tag, deprecated: true }
+    return { stability, tag, ...(deprecatedOverloads.length ? { deprecatedOverloads } : {}) }
   }
 
   /** The stability and deprecation that an entry passes to its members. */
@@ -1129,6 +1152,7 @@ class Extractor {
       ...(declaringPackage ? { package: declaringPackage } : {}),
       ...(ownerPkg?.private ? { private: true } : {}),
       signature: this.relativize(entry.signature),
+      ...(entry.deprecatedOverloads ? { deprecatedOverloads: entry.deprecatedOverloads.map(signature => this.relativize(signature)) } : {}),
       ...this.location(primary),
       endLine: this.endLine(primary),
     }
@@ -1188,7 +1212,7 @@ class Extractor {
         : kind === 'enum'
           ? decls.find(decl => this.ts.isEnumDeclaration(decl))!
           : decls[0]
-    const status = this.getStatus(decls, inherited)
+    const status = this.getStatus(decls, inherited, fnOverloads)
     const { stability } = status
     const docRequired = stability !== 'internal' && (kind === 'class' || kind === 'function' || kind === 'variable' || kind === 'enum')
     const docDecls = kind === 'class'
@@ -1400,7 +1424,7 @@ class Extractor {
       const prefix = publicDecls[0] ? this.getModifierPrefix(publicDecls[0], readonly) : ''
       signature = `${prefix}${name}${optional}: ${this.checker.typeToString(propType, undefined, this.formatFlags)}`
     }
-    const status = this.getStatus(publicDecls, inherited)
+    const status = this.getStatus(publicDecls, inherited, methodOverloads)
     const primary = publicDecls[0] ?? expr
     // The member is contributed by the interface declaration whose `extends` clause contains `expr`.
     const augmented = this.docs && this.isAugmentation(expr)
@@ -1466,7 +1490,7 @@ class Extractor {
       const optional = sameKind.some(decl => (decl as ts.PropertyDeclaration).questionToken) ? '?' : ''
       signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.checker.typeToString(type, undefined, this.formatFlags)}`
     }
-    const status = this.getStatus(publicDecls, inherited)
+    const status = this.getStatus(publicDecls, inherited, memberOverloads)
     const { stability } = status
 
     const isEvent = ownerName === 'Events' && (kind === 'method' || kind === 'property')

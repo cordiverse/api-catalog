@@ -2,7 +2,7 @@ import type { ApiEntry, Catalog } from './types.ts'
 
 /**
  * The nature of a change to an existing API entry:
- * - `stability`: the stability or the deprecation of the entry;
+ * - `stability`: the stability or the deprecation of the entry, including that of its overloads;
  * - `signature`: the signature of the entry, or whether it is exported only as the default export.
  */
 export type ChangeNature = 'stability' | 'signature'
@@ -54,7 +54,8 @@ export function diff(base: Catalog, head: Catalog): CatalogDiff {
     }
     if (previous.stability === 'internal' && entry.stability === 'internal') continue
     const changes: ChangeNature[] = []
-    if (previous.stability !== entry.stability || !previous.deprecated !== !entry.deprecated) changes.push('stability')
+    const overloads = (entry: ApiEntry) => JSON.stringify(entry.deprecatedOverloads ?? [])
+    if (previous.stability !== entry.stability || !previous.deprecated !== !entry.deprecated || overloads(previous) !== overloads(entry)) changes.push('stability')
     if (stripNamespaceHeader(previous.signature) !== stripNamespaceHeader(entry.signature) || Boolean(previous.defaultOnly) !== Boolean(entry.defaultOnly)) changes.push('signature')
     if (changes.length) result.modified.push({ base: previous, head: entry, changes })
   }

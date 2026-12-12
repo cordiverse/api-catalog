@@ -14,6 +14,19 @@ describe('render', () => {
     ].join('\n'))
   })
 
+  it('renders the deprecation of an overload before its signature', () => {
+    const source = (tag: string) => `${tag}\nexport function foo(x: string): void\nexport function foo(x: number): void\nexport function foo(x: any) {}\n`
+    const output = render(diff(catalog({ foo: { 'index.ts': source('') } }), catalog({ foo: { 'index.ts': source('/** @deprecated */') } })))
+    expect(output).toContain([
+      '// packages/foo/src/index.ts:2',
+      '// export function foo(x: string): void',
+      '// export function foo(x: number): void',
+      '/** @deprecated */',
+      'export function foo(x: string): void',
+      'export function foo(x: number): void',
+    ].join('\n'))
+  })
+
   it('renders the stability and the deprecation of an entry, omitting those of its container', () => {
     const head = catalog({
       foo: {

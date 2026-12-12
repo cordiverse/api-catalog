@@ -84,6 +84,22 @@ describe('diff', () => {
     ])
   })
 
+  it('detects the deprecation of an overload', () => {
+    const result = compare(`
+      export function foo(x: string): void
+      export function foo(x: number): void
+      export function foo(x: any) {}
+    `, `
+      /** @deprecated */
+      export function foo(x: string): void
+      export function foo(x: number): void
+      export function foo(x: any) {}
+    `)
+    expect(result.modified.map(({ head, changes }) => [head.deprecated, head.deprecatedOverloads, changes])).toEqual([
+      [undefined, ['function foo(x: string): void'], ['stability']],
+    ])
+  })
+
   it('omits changes that involve only internal entries', () => {
     const result = compare(`
       export class A {

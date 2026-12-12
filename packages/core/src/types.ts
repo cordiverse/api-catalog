@@ -231,6 +231,11 @@ export interface ApiOverload {
    */
   doc?: ApiDoc
   /**
+   * Whether the overload is tagged `@deprecated` while the entry is not deprecated as a whole
+   * (see {@link ApiEntry.deprecatedOverloads}).
+   */
+  deprecated?: boolean
+  /**
    * Whether the overload is tagged `@hidden`, which omits its signature from the documentation.
    * The documentation of a hidden overload still applies to the overloads that share it.
    */
@@ -284,9 +289,15 @@ export interface ApiEntry {
   tag?: Exclude<Stability, 'stable'>
   /**
    * Whether the entry or one of its containers is tagged with `@deprecated`. An overloaded
-   * callable is deprecated when any of its public overloads is.
+   * callable is deprecated when all of its public overloads are; when only some of them are,
+   * {@link deprecatedOverloads} lists them.
    */
   deprecated?: boolean
+  /**
+   * The signatures (lines of {@link signature}) of the deprecated public overloads, present
+   * when some but not all of the overloads of an entry are tagged with `@deprecated`.
+   */
+  deprecatedOverloads?: string[]
   /**
    * Whether the entry is tagged `@hidden`, which omits it from the members that the
    * documentation of its container lists. An entry with {@link overloads} is hidden when all

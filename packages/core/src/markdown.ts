@@ -116,6 +116,20 @@ function formatSignature(
   })
 }
 
+/** Format the signature of an entry, each deprecated overload preceded by its tag (see {@link ApiEntry.deprecatedOverloads}). */
+function formatEntrySignature(entry: ApiEntry, isStatic?: boolean, shouldExport = false) {
+  const lines = formatSignature(entry.signature, entry.name, isStatic, true, shouldExport)
+  if (!entry.deprecatedOverloads) return lines
+  const deprecated = new Set(entry.deprecatedOverloads)
+  const raw = stripNamespaceHeader(entry.signature).split('\n')
+  return lines.flatMap((line, index) => deprecated.has(raw[index]) ? ['/** @deprecated */', line] : [line])
+}
+
+/** Whether the deprecated overloads of two states of an entry differ. */
+function overloadsChanged(base: ApiEntry, head: ApiEntry) {
+  return JSON.stringify(base.deprecatedOverloads ?? []) !== JSON.stringify(head.deprecatedOverloads ?? [])
+}
+
 function indent(lines: string[], prefix = '  ') {
   return lines.map(line => (line ? prefix + line : line))
 }
@@ -139,7 +153,7 @@ function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
   if (!base || !changes) {
     const tag = stabilityTag(entry, container)
     if (tag) lines.push(tag)
-    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
+    lines.push(...formatEntrySignature(entry, isStatic, exportHead))
     return lines
   }
 
@@ -151,17 +165,17 @@ function renderItemLines(item: RenderItem, options: ItemRenderOptions = {}) {
 
   if (sigChanged && !stabChanged) {
     if (newTag) lines.push(newTag)
-    for (const line of formatSignature(base.signature, base.name, isStatic, true, exportBase)) lines.push(`// ${line}`)
-    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
-  } else if (stabChanged && !sigChanged) {
+    for (const line of formatEntrySignature(base, isStatic, exportBase)) lines.push(`// ${line}`)
+    lines.push(...formatEntrySignature(entry, isStatic, exportHead))
+  } else if (stabChanged && !sigChanged && !overloadsChanged(base, entry)) {
     if (oldTag) lines.push(`// ${oldTag}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
+    lines.push(...formatEntrySignature(entry, isStatic, exportHead))
   } else {
     if (oldTag) lines.push(`// ${oldTag}`)
-    for (const line of formatSignature(base.signature, base.name, isStatic, true, exportBase)) lines.push(`// ${line}`)
+    for (const line of formatEntrySignature(base, isStatic, exportBase)) lines.push(`// ${line}`)
     if (newTag) lines.push(newTag)
-    lines.push(...formatSignature(entry.signature, entry.name, isStatic, true, exportHead))
+    lines.push(...formatEntrySignature(entry, isStatic, exportHead))
   }
 
   return lines
@@ -329,7 +343,7 @@ function omitInheritedDuplicates<T>(items: T[], states: (item: T) => ApiEntry[])
   const describe = (item: T) => {
     const list = states(item)
     const { file, line, inherited } = list[list.length - 1]
-    const key = JSON.stringify([file, line, ...list.map(entry => [entry.stability, !!entry.deprecated, entry.signature])])
+    const key = JSON.stringify([file, line, ...list.map(entry => [entry.stability, !!entry.deprecated, entry.deprecatedOverloads ?? [], entry.signature])])
     return { key, inherited }
   }
   const origins = new Set(items.map(describe).filter(item => !item.inherited).map(item => item.key))

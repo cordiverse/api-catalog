@@ -145,7 +145,7 @@ The `stability` field states how stable the entry is:
 
 `@internal` takes precedence over `@experimental` on the same declaration. An entry without either tag inherits the stability of its container, such as the class of a method, when that stability is not `stable`.
 
-The `deprecated` field is `true` when the entry or one of its containers is tagged with `@deprecated`, and absent otherwise. An overloaded callable is deprecated when any of its public overloads is.
+The `deprecated` field is `true` when the entry or one of its containers is tagged with `@deprecated`, and absent otherwise. An overloaded callable is deprecated when all of its public overloads are; when only some of them are, the entry is not deprecated, and its `deprecatedOverloads` field lists the signatures of those overloads, each a line of `signature`. Reports show `@deprecated` before each of these lines, and a change of them is a change of the stability of the entry.
 
 ### Signature
 
@@ -158,7 +158,7 @@ The documentation of entries is extracted only for the `build` command (the `doc
 An entry may also have the following fields, which are extracted only with the documentation:
 
 - `members`: the non-internal members of an enum in declaration order, each with its `name`, its initializer as written (`value`, absent for an implicit value), its `stability`, `deprecated` and `hidden` fields and the documentation of its own JSDoc comment (`doc`).
-- `hidden`: `true` when the entry is tagged with `@hidden`, which omits it from the members that the documentation of its container lists. An overloaded entry is hidden when all of its overloads are tagged; otherwise each tagged overload has `hidden: true`, which omits its signature from the documentation while its documentation still applies to the overloads that share it.
+- `hidden`: `true` when the entry is tagged with `@hidden`, which omits it from the members that the documentation of its container lists. An overloaded entry is hidden when all of its overloads are tagged; otherwise each tagged overload has `hidden: true`, which omits its signature from the documentation while its documentation still applies to the overloads that share it. Likewise, each deprecated overload of an entry with `deprecatedOverloads` has `deprecated: true`, and the documentation of the entry omits the `@deprecated` message, which belongs to the overloads.
 - `augmented`: `true` when the member is declared in a module augmentation (a `declare module '<specifier>'` block of a module file), by its own declarations or by the `extends` clause that it is expanded from, such as `Context#fiber` declared in `fiber.ts`. The documentation of its container omits it, as the module that declares it documents it.
 - `origin`: the identifier of the member that a member expanded from an `extends` clause (`inherited`) is expanded from, such as `@cordisjs/timer:TimerService#timeout` for `cordis:Context#timeout` expanded from `Pick<TimerService, 'timeout'>`.
 
