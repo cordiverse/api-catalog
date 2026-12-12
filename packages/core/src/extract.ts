@@ -1,7 +1,7 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
-import { DocExtractor, formatPropertyName } from './doc.ts'
+import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
+import { DocExtractor, formatPropertyName, orderDoc } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
 /** Options of {@link extract}. */
@@ -160,6 +160,22 @@ class Extractor {
       if (undeclaredTypeDependencies.length) entry.undeclaredTypeDependencies = undeclaredTypeDependencies
     }
 
+    // `@expand` tags are resolved after all entries are known.
+    const expanded = new Map<string, string[]>()
+    for (const entry of this.entries.values()) {
+      if (!entry.jsdoc?.expands) continue
+      const ids: string[] = []
+      const invalid: InvalidExpandTag[] = []
+      for (const name of entry.jsdoc.expands) {
+        const target = this.resolveExpand(entry, name)
+        if (!target) invalid.push({ name, reason: 'unresolved' })
+        else if (target.kind !== 'type' && target.kind !== 'interface') invalid.push({ name, reason: 'not-type' })
+        else if (!ids.includes(target.id)) ids.push(target.id)
+      }
+      if (invalid.length) entry.jsdoc.invalidExpandTags = invalid
+      if (ids.length) expanded.set(entry.id, ids)
+    }
+
     // Documentation is extracted after all entries are known, so that references resolve to any entry.
     if (!this.docs) return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     const memberIds = new Set(this.enumMemberIds.values())
@@ -184,6 +200,11 @@ class Extractor {
         const doc = docs.extractOwn(decls, entry.module)
         return { signature: this.relativize(signature), ...(doc ? { doc } : {}) }
       })
+    }
+    for (const [id, ids] of expanded) {
+      const entry = this.entries.get(id)!
+      const expands = ids.map((target): ApiDocExpand => ({ id: target, code: this.declarationCode(target) }))
+      entry.doc = orderDoc({ ...entry.doc, expands })
     }
 
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -334,6 +355,33 @@ class Extractor {
   private getStabilityTag(decls: ts.Node[]): Exclude<Stability, 'stable'> | undefined {
     const names = new Set(decls.flatMap(decl => this.ts.getJSDocTags(decl).map(tag => tag.tagName.text)))
     return STABILITY_TAGS.find(name => names.has(name))
+  }
+
+  /**
+   * Resolves the reference of an `@expand` tag of an entry: an entry id, or a path resolved
+   * against the containers of the entry from the innermost one, such as `Fiber.Settled` and
+   * then `Settled` for `Fiber#settled`.
+   */
+  private resolveExpand(entry: ApiEntry, reference: string) {
+    if (reference.includes(':')) return this.entries.get(reference)
+    const containers = [...entry.path.matchAll(/[#.]/g)].map(match => entry.path.slice(0, match.index)).reverse()
+    for (const container of [...containers, '']) {
+      const target = this.entries.get(`${entry.module}:${container ? container + '.' : ''}${reference}`)
+      if (target) return target
+    }
+  }
+
+  /** The source text of the type alias and interface declarations of an entry (see {@link ApiDocExpand.code}). */
+  private declarationCode(id: string) {
+    const { ts } = this
+    const decls = (this.entryMeta.get(id)?.decls ?? []).filter(decl => ts.isTypeAliasDeclaration(decl) || ts.isInterfaceDeclaration(decl))
+    return decls.map((decl) => {
+      const sourceFile = decl.getSourceFile()
+      const start = decl.getStart(sourceFile)
+      const { character } = sourceFile.getLineAndCharacterOfPosition(start)
+      const text = decl.getText(sourceFile).replace(/^(?:(?:export|declare)\s+)+/, '')
+      return text.split('\n').map((line, index) => index ? line.replace(new RegExp(`^ {0,${character}}`), '') : line).join('\n')
+    }).join('\n\n')
   }
 
   /**
@@ -548,6 +596,7 @@ class Extractor {
       && name.startsWith('_')
       && container?.stability === 'experimental'
 
+    const expands: string[] = []
     for (const decl of decls) {
       const stabilityTags: ts.JSDocTag[] = []
       const seenStability = new Map<StabilityTag, number>()
@@ -578,6 +627,10 @@ class Extractor {
           stabilityTags.push(tag)
           seenStability.set(stab, (seenStability.get(stab) ?? 0) + 1)
         }
+        if (tagName === 'expand') {
+          const reference = this.commentText(tag.comment)
+          if (!expands.includes(reference)) expands.push(reference)
+        }
         if (isEvent && tagName === 'mode' && eventMode === undefined) {
           eventMode = this.commentText(tag.comment)
         }
@@ -603,6 +656,7 @@ class Extractor {
       }
     }
 
+    if (expands.length) meta.expands = expands
     if (invalidModifierTags.size) meta.invalidModifierTags = [...invalidModifierTags].sort()
     if (typedTags.size) meta.typedTags = [...typedTags].sort()
     if (invalidParamMap.size) {

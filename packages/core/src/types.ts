@@ -46,6 +46,14 @@ export interface InvalidParamTag {
   reason: 'unknown' | 'non-callable' | 'param-property'
 }
 
+/** An invalid `@expand` tag found on an entry's JSDoc. */
+export interface InvalidExpandTag {
+  /** The reference written in `@expand`. */
+  name: string
+  /** Why the `@expand` tag is invalid. */
+  reason: 'unresolved' | 'not-type'
+}
+
 /** A redundant stability tag found on an entry's JSDoc. */
 export interface RedundantStabilityTag {
   /** The redundant stability tag name. */
@@ -76,6 +84,10 @@ export interface JsDocMeta {
   eventHasNext?: boolean
   /** Whether the entry is an underscore-prefixed member on a non-internal class (requiring `private` rather than `@internal`). */
   privateRequired?: boolean
+  /** The references of the `@expand` tags, as written and in source order. */
+  expands?: string[]
+  /** Invalid `@expand` tags (an unresolved reference, or a reference to an entry other than a type alias or interface). */
+  invalidExpandTags?: InvalidExpandTag[]
 }
 
 /** A `@param` tag of an entry's documentation. */
@@ -84,6 +96,17 @@ export interface ApiDocParam {
   name: string
   /** The description in Markdown, without the `-` separator. */
   text: string
+}
+
+/** The declaration of a type that the documentation of an entry shows, declared by an `@expand` tag. */
+export interface ApiDocExpand {
+  /** The identifier of the type alias or interface, such as `cordis:Fiber.Settled`. */
+  id: string
+  /**
+   * The source text of its declarations, joined by blank lines, without their JSDoc comments
+   * and the `export` and `declare` modifiers, and with the indentation of the declarations removed.
+   */
+  code: string
 }
 
 /** A block tag of an entry's documentation that has no dedicated field in {@link ApiDoc}. */
@@ -132,8 +155,16 @@ export interface ApiDoc {
   /** The dispatch mode declared by a valid `@mode` tag. */
   mode?: EventMode
   /**
-   * The other block tags, in source order, excluding the modifier tags `@experimental`
-   * and `@internal`, which are reflected in {@link ApiEntry.stability}, and the tags above.
+   * The types declared by the `@expand` tags of the entry, in source order. A reference is
+   * resolved against the containers of the entry from the innermost one (so `Settled` and
+   * `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is an entry id.
+   * Only the documentation of an entry, not that of its overloads, contains this field.
+   */
+  expands?: ApiDocExpand[]
+  /**
+   * The other block tags, in source order, excluding the modifier tags `@experimental`,
+   * `@internal` and `@hidden`, which are reflected in {@link ApiEntry.stability} and
+   * {@link ApiEntry.hidden}, `@expand` and the tags above.
    */
   tags?: ApiDocTag[]
 }

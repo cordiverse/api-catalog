@@ -3,6 +3,17 @@ import type { ApiDoc, ApiDocParam, ApiDocTag, ApiEntry, DocsCatalog, DocsEntry, 
 import { DOCS_SCHEMA_VERSION } from './types.ts'
 import type { TypeScript } from './workspace.ts'
 
+const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'expands', 'tags'] as const
+
+/** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
+export function orderDoc(doc: ApiDoc): ApiDoc | undefined {
+  const ordered: ApiDoc = {}
+  for (const key of DOC_KEYS) {
+    if (doc[key] !== undefined) (ordered as any)[key] = doc[key]
+  }
+  return Object.keys(ordered).length ? ordered : undefined
+}
+
 /** Resolves documentation references to catalog entries. */
 export interface DocLinkResolver {
   /**
@@ -190,6 +201,8 @@ export class DocExtractor {
       } else if (name === 'example') {
         const text = trimLines(stripMargin(source.slice(tag.tagName.end, stop)))
         if (text) examples.push(text)
+      } else if (name === 'expand') {
+        // The extractor resolves `@expand` tags, as their code is taken from the declarations.
       } else if (!MODIFIER_TAGS.has(name)) {
         const text = render(tag.tagName.end, stop)
         if (name === 'mode' && doc.mode === undefined && EVENT_MODES.has(text)) doc.mode = text as EventMode
@@ -200,11 +213,7 @@ export class DocExtractor {
     if (see.length) doc.see = see
     if (examples.length) doc.examples = examples
     if (others.length) doc.tags = others
-    const ordered: ApiDoc = {}
-    for (const key of ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'tags'] as const) {
-      if (doc[key] !== undefined) (ordered as any)[key] = doc[key]
-    }
-    return Object.keys(ordered).length ? ordered : undefined
+    return orderDoc(doc)
   }
 
   private renderSee(

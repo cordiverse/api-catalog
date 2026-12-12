@@ -1187,6 +1187,33 @@ describe('check', () => {
     ])
   })
 
+  it('reports @expand tags that do not reference a type alias or interface', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** A type. */
+          export type Valid = 1
+          /** A value. */
+          export const value = 1
+          /** A fiber. */
+          export class Fiber {
+            /**
+             * Expands.
+             * @expand Valid
+             * @expand Missing
+             * @expand value
+             */
+            run(): void {}
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'invalid-expand-tag').map(issue => issue.message)).toEqual([
+      'method foo:Fiber#run has @expand "Missing", which does not resolve to an entry.',
+      'method foo:Fiber#run has @expand "value", which is not a type alias or interface.',
+    ])
+  })
+
   it('reports redundant, duplicate and shadowed stability tags with required exemptions', () => {
     const head = catalog({
       foo: {

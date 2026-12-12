@@ -317,6 +317,43 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:State'].members).toBeUndefined()
   })
 
+  it('shows the declarations of the types referenced by @expand', () => {
+    const source = `
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * The result.
+         * @expand Settled
+         * @expand Fiber.Options
+         */
+        settled?: Fiber.Settled
+        /** @expand foo:Fiber.Settled */
+        last?: Fiber.Settled
+      }
+      export namespace Fiber {
+        /** A result. */
+        export type Settled =
+          | { ok: true } // succeeded
+          | { ok: false }
+
+        export interface Options {
+          /** The timeout. */
+          timeout?: number
+        }
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Fiber#settled'].doc).toEqual({
+      summary: 'The result.',
+      expands: [
+        { id: 'foo:Fiber.Settled', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' },
+        { id: 'foo:Fiber.Options', code: 'interface Options {\n  /** The timeout. */\n  timeout?: number\n}' },
+      ],
+    })
+    expect(result['foo:Fiber#last'].doc).toEqual({ expands: [{ id: 'foo:Fiber.Settled', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' }] })
+    expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#settled'].doc).toBeUndefined()
+  })
+
   it('resolves links to the members of non-internal enums', () => {
     const result = entries(catalog({
       foo: {
