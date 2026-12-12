@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidInstanceTag, type InvalidParamTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
+import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidInstanceTag, type InvalidParamTag, type InvalidRenameTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
 import { DocExtractor, formatPropertyName, orderDoc } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
@@ -62,6 +62,8 @@ class Extractor {
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private visited = new Set<ts.Declaration>()
   private docSources = new Map<string, DocSource>()
+  /** The symbols of the members that inherited entries are expanded from. */
+  private origins = new Map<string, ts.Symbol>()
   /** The non-internal members of enum entries, whose documentation is extracted with the entries. */
   private enumMembers = new Map<string, { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[]>()
   /** The ids of the non-internal enum members, such as `cordis:FiberState.ACTIVE`, which links may reference. */
@@ -183,11 +185,16 @@ class Extractor {
       resolveSymbol: symbol => this.resolveEntryId(symbol),
       hasEntry: id => (this.entries.has(id) && this.entries.get(id)!.stability !== 'internal') || memberIds.has(id),
     })
+    for (const [id, symbol] of this.origins) {
+      const origin = this.resolveEntryId(symbol)
+      if (origin && origin !== id) this.entries.get(id)!.origin = origin
+    }
     for (const [id, source] of this.docSources) {
       const entry = this.entries.get(id)!
       const doc = docs.extract(source.decls, entry.module)
       if (doc) entry.doc = doc
       if (entry.jsdoc?.instance) entry.doc = orderDoc({ ...entry.doc, instance: entry.jsdoc.instance })
+      if (entry.jsdoc?.rename) entry.doc = orderDoc({ ...entry.doc, rename: entry.jsdoc.rename })
       const hidden = (decls: readonly ts.Node[]) => decls.some(decl => this.hasTag(decl, 'hidden'))
       if (source.overloads ? source.overloads.every(overload => hidden(overload.decls)) : hidden(source.decls)) entry.hidden = true
       const references = this.resolveReferences(entry, source.decls[0])
@@ -673,6 +680,7 @@ class Extractor {
 
     const expands: string[] = []
     const invalidInstanceMap = new Map<string, InvalidInstanceTag>()
+    const invalidRenameMap = new Map<string, InvalidRenameTag>()
     for (const decl of decls) {
       const stabilityTags: ts.JSDocTag[] = []
       const seenStability = new Map<StabilityTag, number>()
@@ -716,6 +724,14 @@ class Extractor {
           else meta.instance = instance
           if (reason) invalidInstanceMap.set(`${reason}\0${instance}`, { name: instance, reason })
         }
+        if (tagName === 'rename') {
+          const rename = this.commentText(tag.comment)
+          let reason: InvalidRenameTag['reason'] | undefined
+          if (!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rename)) reason = 'not-path'
+          else if (meta.rename !== undefined && meta.rename !== rename) reason = 'conflict'
+          else meta.rename = rename
+          if (reason) invalidRenameMap.set(`${reason}\0${rename}`, { name: rename, reason })
+        }
         if (isEvent && tagName === 'mode' && eventMode === undefined) {
           eventMode = this.commentText(tag.comment)
         }
@@ -743,6 +759,7 @@ class Extractor {
 
     if (expands.length) meta.expands = expands
     if (invalidInstanceMap.size) meta.invalidInstanceTags = [...invalidInstanceMap.values()]
+    if (invalidRenameMap.size) meta.invalidRenameTags = [...invalidRenameMap.values()]
     if (invalidModifierTags.size) meta.invalidModifierTags = [...invalidModifierTags].sort()
     if (typedTags.size) meta.typedTags = [...typedTags].sort()
     if (invalidParamMap.size) {
@@ -1318,7 +1335,8 @@ class Extractor {
     const primary = publicDecls[0] ?? expr
     // The member is contributed by the interface declaration whose `extends` clause contains `expr`.
     const augmented = this.docs && this.isAugmentation(expr)
-    this.add({ module, path, name, kind, ...status, signature, inherited: true, ...(augmented ? { augmented } : {}) }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
+    const entry = this.add({ module, path, name, kind, ...status, signature, inherited: true, ...(augmented ? { augmented } : {}) }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
+    if (entry && this.docs) this.origins.set(entry.id, prop)
   }
 
   private getMemberKind(decl: ts.Declaration): ApiKind {

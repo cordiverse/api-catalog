@@ -436,6 +436,45 @@ describe('doc', () => {
     expect(result['foo:run'].doc).toEqual({ summary: 'See [`A`](api:foo:State.A), <api:foo:State.B> and `Hidden.C`.' })
   })
 
+  it('records the members that inherited members are expanded from', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** A timer. */
+          export class Timer {
+            /** Wait. */
+            sleep(ms: number) {}
+          }
+          /** A base. */
+          export interface Base {
+            /** The id. */
+            id: number
+          }
+          /** The context. */
+          export interface Context extends Pick<Timer, 'sleep'>, Base {}
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:Context#sleep'].origin).toBe('foo:Timer#sleep')
+    expect(result['foo:Context#id'].origin).toBe('foo:Base#id')
+    expect(result['foo:Timer#sleep'].origin).toBeUndefined()
+  })
+
+  it('declares the names under which entries are shown by @rename', () => {
+    const source = `
+      /** The context. */
+      export interface Context {
+        /**
+         * The timer.
+         * @rename std.timer
+         */
+        'std:timer': number
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Context#"std:timer"'].doc).toEqual({ summary: 'The timer.', rename: 'std.timer' })
+  })
+
   it('marks members declared in module augmentations', () => {
     const result = entries(catalog({
       core: {

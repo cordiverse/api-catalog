@@ -67,6 +67,18 @@ export interface InvalidInstanceTag {
   reason: 'not-identifier' | 'not-class' | 'conflict'
 }
 
+/** An invalid `@rename` tag found on an entry's JSDoc. */
+export interface InvalidRenameTag {
+  /** The name written in `@rename`. */
+  name: string
+  /**
+   * Why the `@rename` tag is invalid:
+   * - `not-path`: the name is not a chain of identifiers joined by `.`;
+   * - `conflict`: the entry has another `@rename` tag with a different name.
+   */
+  reason: 'not-path' | 'conflict'
+}
+
 /** A redundant stability tag found on an entry's JSDoc. */
 export interface RedundantStabilityTag {
   /** The redundant stability tag name. */
@@ -105,6 +117,10 @@ export interface JsDocMeta {
   instance?: string
   /** Invalid `@instance` tags (see {@link InvalidInstanceTag}). */
   invalidInstanceTags?: InvalidInstanceTag[]
+  /** The name declared by the first valid `@rename` tag. */
+  rename?: string
+  /** Invalid `@rename` tags (see {@link InvalidRenameTag}). */
+  invalidRenameTags?: InvalidRenameTag[]
 }
 
 /** A `@param` tag of an entry's documentation. */
@@ -181,6 +197,12 @@ export interface ApiDoc {
    */
   instance?: string
   /**
+   * The name under which documentation shows the entry, declared by a `@rename` tag: a chain
+   * of identifiers joined by `.` that replaces the last segment of its path, such as `std.timer`
+   * on `Context#"std:timer"`, shown as `ctx.std.timer`. The identifier of the entry is unchanged.
+   */
+  rename?: string
+  /**
    * The types declared by the `@expand` tags of the entry, in source order. A reference is
    * resolved against the containers of the entry from the innermost one (so `Settled` and
    * `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is an entry id.
@@ -190,7 +212,7 @@ export interface ApiDoc {
   /**
    * The other block tags, in source order, excluding the modifier tags `@experimental`,
    * `@internal` and `@hidden`, which are reflected in {@link ApiEntry.stability} and
-   * {@link ApiEntry.hidden}, `@expand`, `@instance` and the tags above.
+   * {@link ApiEntry.hidden}, `@expand`, `@instance`, `@rename` and the tags above.
    */
   tags?: ApiDocTag[]
 }
@@ -294,6 +316,13 @@ export interface ApiEntry {
    * of {@link extract}.
    */
   augmented?: boolean
+  /**
+   * The identifier of the member that this member is expanded from (see {@link inherited}), such
+   * as `@cordisjs/timer:TimerService#timeout` for `cordis:Context#timeout` expanded from
+   * `Pick<TimerService, 'timeout'>`, when it is a non-internal entry. It is not part of the API:
+   * {@link diff} ignores it. Extracted only with the `docs` option of {@link extract}.
+   */
+  origin?: string
   /** Whether this member was expanded from an `interface extends` clause. */
   inherited?: boolean
   /** Whether this top-level declaration is exported only via `export default`, not as a named export. */
@@ -392,7 +421,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'augmented' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'augmented' | 'origin' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

@@ -17,6 +17,7 @@ export type SuppressibleCheckRule =
   | 'redundant-public'
   | 'invalid-expand-tag'
   | 'invalid-instance-tag'
+  | 'invalid-rename-tag'
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
@@ -58,6 +59,7 @@ const SUPPRESSIBLE_RULES = new Set<string>([
   'redundant-public',
   'invalid-expand-tag',
   'invalid-instance-tag',
+  'invalid-rename-tag',
 ] satisfies SuppressibleCheckRule[])
 
 interface RawIssue extends CheckIssue {
@@ -119,6 +121,12 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
           ? `${entry.kind} ${entry.id} has @instance "${item.name}", which applies only to classes and interfaces.`
           : `${entry.kind} ${entry.id} has @instance "${item.name}", which conflicts with another @instance tag.`
       add('invalid-instance-tag', msg, `${item.reason}:${item.name}`)
+    }
+    for (const item of jsdoc.invalidRenameTags ?? []) {
+      const msg = item.reason === 'not-path'
+        ? `${entry.kind} ${entry.id} has @rename "${item.name}", which is not a chain of identifiers joined by ".".`
+        : `${entry.kind} ${entry.id} has @rename "${item.name}", which conflicts with another @rename tag.`
+      add('invalid-rename-tag', msg, `${item.reason}:${item.name}`)
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventMode) {
@@ -280,6 +288,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration; `@deprecated` may combine with `@experimental` or `@internal`.
  * - `invalid-expand-tag`: `@expand` tags must reference a type alias or interface, resolved against the containers of the entry or as an entry id.
  * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
+ * - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
  * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.

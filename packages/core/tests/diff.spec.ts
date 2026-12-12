@@ -1244,6 +1244,29 @@ describe('check', () => {
     ])
   })
 
+  it('reports @rename tags that are not paths or in conflict', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** A context. */
+          export interface Context {
+            /**
+             * The timer.
+             * @rename std.timer
+             * @rename std:timer
+             * @rename timer
+             */
+            'std:timer': number
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'invalid-rename-tag').map(issue => issue.message)).toEqual([
+      'property foo:Context#"std:timer" has @rename "std:timer", which is not a chain of identifiers joined by ".".',
+      'property foo:Context#"std:timer" has @rename "timer", which conflicts with another @rename tag.',
+    ])
+  })
+
   it('reports redundant, duplicate and shadowed stability tags with required exemptions', () => {
     const head = catalog({
       foo: {
