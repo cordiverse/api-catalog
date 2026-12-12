@@ -188,7 +188,8 @@ class Extractor {
       const doc = docs.extract(source.decls, entry.module)
       if (doc) entry.doc = doc
       if (entry.jsdoc?.instance) entry.doc = orderDoc({ ...entry.doc, instance: entry.jsdoc.instance })
-      if (source.decls.some(decl => this.hasTag(decl, 'hidden'))) entry.hidden = true
+      const hidden = (decls: readonly ts.Node[]) => decls.some(decl => this.hasTag(decl, 'hidden'))
+      if (source.overloads ? source.overloads.every(overload => hidden(overload.decls)) : hidden(source.decls)) entry.hidden = true
       const references = this.resolveReferences(entry, source.decls[0])
       if (Object.keys(references).length) entry.references = references
       const members = this.enumMembers.get(id)
@@ -201,7 +202,8 @@ class Extractor {
       if (!source.overloads) continue
       entry.overloads = source.overloads.map(({ signature, decls }): ApiOverload => {
         const doc = docs.extractOwn(decls, entry.module)
-        return { signature: this.relativize(signature), ...(doc ? { doc } : {}) }
+        const tagged = !entry.hidden && hidden(decls)
+        return { signature: this.relativize(signature), ...(doc ? { doc } : {}), ...(tagged ? { hidden: tagged } : {}) }
       })
     }
     for (const [id, ids] of expanded) {

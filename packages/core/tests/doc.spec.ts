@@ -533,6 +533,34 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#id'].hidden).toBeUndefined()
   })
 
+  it('marks overloads tagged @hidden, and hides an entry whose overloads are all tagged', () => {
+    const source = `
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * Register an effect.
+         * @hidden
+         */
+        effect(setup: () => void): void
+        effect(setup: () => Promise<void>): Promise<void>
+        effect(setup: any): any {}
+        /** @hidden */
+        run(a: string): void
+        /** @hidden */
+        run(a: number): void
+        run(a: any) {}
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Fiber#effect'].hidden).toBeUndefined()
+    expect(result['foo:Fiber#effect'].overloads).toEqual([
+      { signature: 'effect(setup: () => void): void', doc: { summary: 'Register an effect.' }, hidden: true },
+      { signature: 'effect(setup: () => Promise<void>): Promise<void>' },
+    ])
+    expect(result['foo:Fiber#run'].hidden).toBe(true)
+    expect(result['foo:Fiber#run'].overloads!.some(overload => overload.hidden)).toBe(false)
+  })
+
   it('omits documentation unless requested', () => {
     const result = entries(catalog({
       foo: {

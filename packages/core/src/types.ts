@@ -205,6 +205,11 @@ export interface ApiOverload {
    * first overload; it is never copied from another overload or from an overridden member.
    */
   doc?: ApiDoc
+  /**
+   * Whether the overload is tagged `@hidden`, which omits its signature from the documentation.
+   * The documentation of a hidden overload still applies to the overloads that share it.
+   */
+  hidden?: boolean
 }
 
 /** A non-internal member of an enum entry. */
@@ -254,7 +259,8 @@ export interface ApiEntry {
   deprecated?: boolean
   /**
    * Whether the entry is tagged `@hidden`, which omits it from the members that the
-   * documentation of its container lists. It is not part of the API: {@link diff} ignores it.
+   * documentation of its container lists. An entry with {@link overloads} is hidden when all
+   * of them are tagged; otherwise the tagged overloads are hidden. It is not part of the API: {@link diff} ignores it.
    * Extracted only with the `docs` option of {@link extract}.
    */
   hidden?: boolean
