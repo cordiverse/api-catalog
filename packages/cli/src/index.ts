@@ -231,6 +231,7 @@ export function runPr(options: PrOptions): PrResult {
     baseCommit,
     headCommit,
     issues,
+    subdir: subdir.split(sep).join('/'),
   })
   const hasChanges = !isEmptyDiff(catalogDiff)
   const meta: ReportMeta = { schemaVersion: SCHEMA_VERSION, number, headCommit, baseCommit, hasChanges, issues: issues.length }

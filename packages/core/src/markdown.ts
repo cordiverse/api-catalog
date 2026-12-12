@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import type { CheckIssue } from './check.ts'
 import type { CatalogDiff, ChangeNature, ModifiedEntry } from './diff.ts'
 import type { ApiEntry } from './types.ts'
@@ -15,6 +16,12 @@ export interface RenderOptions {
   headCommit?: string
   /** The check issues to list in the report. */
   issues?: CheckIssue[]
+  /**
+   * The directory of the workspace relative to the root of its repository, in POSIX form, such
+   * as `packages/foo`; empty when the workspace is the repository root. It prefixes the files of
+   * the locations in the report, so that they are relative to the repository root.
+   */
+  subdir?: string
 }
 
 interface RenderItem {
@@ -336,7 +343,18 @@ function omitInheritedDuplicates<T>(items: T[], states: (item: T) => ApiEntry[])
  * when its change is identical to the reported change of the member it is expanded from.
  */
 export function render(diff: CatalogDiff, options: RenderOptions = {}) {
-  const { headCommit, issues = [] } = options
+  const { headCommit, subdir } = options
+  let issues = options.issues ?? []
+  if (subdir) {
+    const relocate = <T extends { file: string }>(item: T): T => ({ ...item, file: posix.join(subdir, item.file) })
+    diff = {
+      ...diff,
+      added: diff.added.map(relocate),
+      removed: diff.removed.map(relocate),
+      modified: diff.modified.map(item => ({ ...item, base: relocate(item.base), head: relocate(item.head) })),
+    }
+    issues = issues.map(relocate)
+  }
   const lines: string[] = [REPORT_MARKER, '']
   if (!diff.added.length && !diff.removed.length && !diff.modified.length) {
     lines.push('No API changes.', '')

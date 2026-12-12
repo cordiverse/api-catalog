@@ -410,6 +410,22 @@ describe('render', () => {
     expect(output).toContain('`missing-jsdoc`')
   })
 
+  it('locates entries and issues relative to the repository root of a workspace in a subdirectory', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': 'export function undocumented(): void {}\n',
+      },
+    })
+    const output = render(diff({ ...head, entries: [] }, head), {
+      repository: 'https://github.com/cordiverse/cordis',
+      headCommit: 'abcdef',
+      issues: check(head),
+      subdir: 'workspace',
+    })
+    expect(output).toContain('// workspace/packages/foo/src/index.ts:1')
+    expect(output).toContain('[workspace/packages/foo/src/index.ts:1](https://github.com/cordiverse/cordis/blob/abcdef/workspace/packages/foo/src/index.ts#L1)')
+  })
+
   it('scans private workspace packages and labels them (private) in Markdown', () => {
     const base = catalog({ foo: { 'index.ts': '' } })
     const head = catalog({
