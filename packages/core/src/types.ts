@@ -21,8 +21,8 @@ export type Stability = 'stable' | 'experimental' | 'internal'
  */
 export type StabilityTag = Exclude<Stability, 'stable'> | 'deprecated'
 
-/** The dispatch mode of an event declared on `Events`. */
-export type EventMode = 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall'
+/** The dispatch mode of an event (see {@link ApiEntry.event}). */
+export type EventMode = 'emit' | 'emitAsync' | 'bail' | 'bailAsync' | 'cascade'
 
 /** The syntactic kind of an API entry. */
 export type ApiKind =
@@ -101,9 +101,9 @@ export interface JsDocMeta {
   invalidParamTags?: InvalidParamTag[]
   /** Redundant stability tags (inherited from container, duplicated, or shadowed by a higher-precedence tag). */
   redundantStabilityTags?: RedundantStabilityTag[]
-  /** Whether the entry is an event declaration on an `Events` interface. */
+  /** Whether the entry is an event (see {@link ApiEntry.event}). */
   isEvent?: boolean
-  /** The raw `@mode` tag value on an event declaration, if any. */
+  /** The raw value of the first `@mode` tag, if any. */
   eventMode?: string
   /** Whether an event declaration has a trailing `next` parameter. */
   eventHasNext?: boolean
@@ -213,6 +213,12 @@ export interface ApiDoc {
    */
   expands?: ApiDocExpand[]
   /**
+   * The ids of the event maps of a class or interface: the type arguments of the `EventEmitter`
+   * types that it extends, such as `cordis:Fiber.Events` for `Fiber`, which extends
+   * `Pick<EventEmitter<Fiber.Events>, 'on'>` (see {@link ApiEntry.event}).
+   */
+  events?: string[]
+  /**
    * The other block tags, in source order, excluding the modifier tags `@experimental`,
    * `@internal` and `@hidden`, which are reflected in {@link ApiEntry.stability} and
    * {@link ApiEntry.hidden}, `@expand`, `@instance`, `@rename` and the tags above.
@@ -305,6 +311,13 @@ export interface ApiEntry {
    * Extracted only with the `docs` option of {@link extract}.
    */
   hidden?: boolean
+  /**
+   * Whether the entry is an event: a method or property member of an event map, which is an
+   * interface passed as the type argument of the `EventEmitter` of the package `cordis`, such as
+   * `Events` in `Pick<EventEmitter<Events>, 'on'>`. Events dispatch rather than being called,
+   * and require a valid `@mode` tag.
+   */
+  event?: boolean
   /** The normalized signature, excluding comments and implementations. */
   signature: string
   /**
@@ -443,7 +456,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line' | 'endLine'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'augmented' | 'origin' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

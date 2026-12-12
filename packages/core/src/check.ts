@@ -42,7 +42,7 @@ export interface CheckIssue {
 }
 
 const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
-const EVENT_MODES = new Set<string>(['emit', 'parallel', 'serial', 'bail', 'waterfall'] satisfies EventMode[])
+const EVENT_MODES = new Set<string>(['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'] satisfies EventMode[])
 const SUPPRESSIBLE_RULES = new Set<string>([
   'exposed-underscore',
   'missing-jsdoc',
@@ -130,13 +130,13 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventMode) {
-        add('invalid-event-mode', `event ${entry.id} is missing an @mode tag (emit, parallel, serial, bail or waterfall).`)
+        add('invalid-event-mode', `event ${entry.id} is missing an @mode tag (emit, emitAsync, bail, bailAsync or cascade).`)
       } else if (!EVENT_MODES.has(jsdoc.eventMode)) {
-        add('invalid-event-mode', `event ${entry.id} has invalid @mode "${jsdoc.eventMode}"; expected emit, parallel, serial, bail or waterfall.`)
-      } else if (jsdoc.eventHasNext && jsdoc.eventMode !== 'waterfall') {
-        add('invalid-event-mode', `event ${entry.id} has a trailing "next" parameter but is tagged @mode ${jsdoc.eventMode}; expected @mode waterfall.`)
-      } else if (!jsdoc.eventHasNext && jsdoc.eventMode === 'waterfall') {
-        add('invalid-event-mode', `event ${entry.id} is tagged @mode waterfall but has no trailing "next" parameter.`)
+        add('invalid-event-mode', `event ${entry.id} has invalid @mode "${jsdoc.eventMode}"; expected emit, emitAsync, bail, bailAsync or cascade.`)
+      } else if (jsdoc.eventHasNext && jsdoc.eventMode !== 'cascade') {
+        add('invalid-event-mode', `event ${entry.id} has a trailing "next" parameter but is tagged @mode ${jsdoc.eventMode}; expected @mode cascade.`)
+      } else if (!jsdoc.eventHasNext && jsdoc.eventMode === 'cascade') {
+        add('invalid-event-mode', `event ${entry.id} is tagged @mode cascade but has no trailing "next" parameter.`)
       }
     }
   }
@@ -289,7 +289,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `invalid-expand-tag`: `@expand` tags must reference a type alias or interface, resolved against the containers of the entry or as an entry id.
  * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
  * - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
- * - `invalid-event-mode`: `Events` members must carry a valid `@mode` matching their signature.
+ * - `invalid-event-mode`: events (see {@link ApiEntry.event}) must carry a valid `@mode`; `cascade` is the mode of exactly the events whose last parameter is `next`.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.
  * - `cross-package-internal`: workspace packages must not access `private` members or `@internal` APIs declared in another workspace package.

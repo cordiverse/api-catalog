@@ -62,6 +62,13 @@ class Extractor {
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private visited = new Set<ts.Declaration>()
   private docSources = new Map<string, DocSource>()
+  /**
+   * The event maps of the containers that extend a type of the cordis `EventEmitter` of them,
+   * such as `Pick<EventEmitter<Fiber.Events>, 'on'>` for `Fiber` (see {@link eventMapsIn}).
+   */
+  private eventHosts = new Map<string, ts.Symbol[]>()
+  /** Whether a symbol is the class `EventEmitter` of the package `cordis`, by symbol. */
+  private emitterCache = new Map<ts.Symbol, boolean>()
   /** The symbols of the members that inherited entries are expanded from. */
   private origins = new Map<string, ts.Symbol>()
   /** The non-internal members of enum entries, whose documentation is extracted with the entries. */
@@ -162,6 +169,8 @@ class Extractor {
       if (undeclaredTypeDependencies.length) entry.undeclaredTypeDependencies = undeclaredTypeDependencies
     }
 
+    this.markEvents()
+
     // `@expand` tags are resolved after all entries are known.
     const expanded = new Map<string, string[]>()
     for (const entry of this.entries.values()) {
@@ -225,6 +234,13 @@ class Extractor {
       const entry = this.entries.get(id)!
       const expands = ids.map((target): ApiDocExpand => ({ id: target, code: this.declarationCode(target) }))
       entry.doc = orderDoc({ ...entry.doc, expands })
+    }
+    // A container lists the events of the event maps of the `EventEmitter` types that it extends.
+    for (const [id, maps] of this.eventHosts) {
+      const entry = this.entries.get(id)
+      if (!entry || entry.stability === 'internal') continue
+      const events = [...new Set(maps.map(map => this.resolveEntryId(map)).filter((id): id is string => !!id))]
+      if (events.length) entry.doc = orderDoc({ ...entry.doc, events })
     }
     // An inherited member shows the documentation of its origin, including the types that it expands.
     for (const entry of this.entries.values()) {
@@ -476,6 +492,88 @@ class Extractor {
     return references
   }
 
+  /** Whether a symbol is the class `EventEmitter` exported by the package `cordis`. */
+  private isEventEmitter(symbol: ts.Symbol | undefined) {
+    if (!symbol) return false
+    symbol = this.resolveAlias(symbol)
+    let result = this.emitterCache.get(symbol)
+    if (result === undefined) {
+      result = symbol.name === 'EventEmitter'
+        && !!(symbol.flags & this.ts.SymbolFlags.Class)
+        && !!symbol.declarations?.some(decl => this.extractPackageNameFromFile(decl.getSourceFile().fileName) === 'cordis')
+      this.emitterCache.set(symbol, result)
+    }
+    return result
+  }
+
+  /**
+   * The event map of a reference to the cordis `EventEmitter` with type arguments, such as
+   * `Fiber.Events` for `EventEmitter<Fiber.Events>`: the interface of its first type argument,
+   * if the argument names one.
+   */
+  private eventMapOf(node: ts.Node) {
+    const { ts } = this
+    let target: ts.Node | undefined
+    let args: ts.NodeArray<ts.TypeNode> | undefined
+    if (ts.isTypeReferenceNode(node)) [target, args] = [node.typeName, node.typeArguments]
+    else if (ts.isExpressionWithTypeArguments(node) || ts.isNewExpression(node)) [target, args] = [node.expression, node.typeArguments]
+    const arg = args?.[0]
+    if (!target || !arg || !ts.isTypeReferenceNode(arg) || !this.isEventEmitter(this.checker.getSymbolAtLocation(target))) return
+    const symbol = this.checker.getSymbolAtLocation(arg.typeName)
+    const map = symbol && this.resolveAlias(symbol)
+    return map && map.flags & ts.SymbolFlags.Interface ? map : undefined
+  }
+
+  /** The event maps of the references to the cordis `EventEmitter` within a node (see {@link eventMapOf}). */
+  private eventMapsIn(node: ts.Node) {
+    const maps: ts.Symbol[] = []
+    const visit = (child: ts.Node) => {
+      const map = this.eventMapOf(child)
+      if (map && !maps.includes(map)) maps.push(map)
+      this.ts.forEachChild(child, visit)
+    }
+    visit(node)
+    return maps
+  }
+
+  /**
+   * Marks the events: the method and property members of the event maps, which are the
+   * interfaces passed as the type argument of the cordis `EventEmitter` anywhere in the program,
+   * including the declaration files of dependencies, such as `Events` for
+   * `Pick<EventEmitter<Events>, 'on'>`. An event that is not internal requires documentation.
+   */
+  private markEvents() {
+    const mapDecls = new Set<ts.Node>()
+    for (const sourceFile of this.program.getSourceFiles()) {
+      if (this.program.isSourceFileDefaultLibrary(sourceFile) || !sourceFile.text.includes('EventEmitter')) continue
+      for (const map of this.eventMapsIn(sourceFile)) {
+        for (const decl of map.declarations ?? []) mapDecls.add(decl)
+      }
+    }
+    for (const [id, { decls }] of this.entryMeta) {
+      const entry = this.entries.get(id)
+      if (!entry || (entry.kind !== 'method' && entry.kind !== 'property')) continue
+      if (!decls.some(decl => decl.parent && mapDecls.has(decl.parent))) continue
+      entry.event = true
+      const jsdoc: JsDocMeta = { ...entry.jsdoc, isEvent: true }
+      if (entry.stability !== 'internal' && !jsdoc.required) {
+        jsdoc.required = true
+        jsdoc.documented = this.declHasValidDoc(decls[0])
+      }
+      if (this.hasTrailingNext(decls[0])) jsdoc.eventHasNext = true
+      entry.jsdoc = jsdoc
+    }
+  }
+
+  /** Whether the call signature of an event declaration has a trailing parameter `next`. */
+  private hasTrailingNext(decl: ts.Node) {
+    const { ts } = this
+    const sig = ts.isMethodSignature(decl) || ts.isMethodDeclaration(decl)
+      ? this.checker.getSignatureFromDeclaration(decl)
+      : this.checker.getTypeAtLocation(decl).getCallSignatures()[0]
+    return sig?.parameters.at(-1)?.name === 'next'
+  }
+
   /**
    * Resolves the reference of an `@expand` tag of an entry: an entry id, or a path resolved
    * against the containers of the entry from the innermost one, such as `Fiber.Settled` and
@@ -699,14 +797,13 @@ class Extractor {
       kind: ApiKind
       name: string
       required: boolean
-      isEvent?: boolean
       privateRequired?: boolean
       /** The stability and deprecation of the container whose tags the entry inherits. */
       container?: Inherited
     },
   ): JsDocMeta | undefined {
     const { ts } = this
-    const { kind, name, required, isEvent = false, privateRequired = false, container } = options
+    const { kind, name, required, privateRequired = false, container } = options
     const meta: JsDocMeta = {}
     if (required) meta.required = true
     if (privateRequired) meta.privateRequired = true
@@ -817,7 +914,7 @@ class Extractor {
           else meta.rename = rename
           if (reason) invalidRenameMap.set(`${reason}\0${rename}`, { name: rename, reason })
         }
-        if (isEvent && tagName === 'mode' && eventMode === undefined) {
+        if (tagName === 'mode' && eventMode === undefined) {
           eventMode = this.commentText(tag.comment)
         }
       }
@@ -856,21 +953,7 @@ class Extractor {
         .sort((a, b) => a.tag.localeCompare(b.tag) || a.reason.localeCompare(b.reason))
     }
 
-    if (isEvent) {
-      meta.isEvent = true
-      if (eventMode !== undefined) meta.eventMode = eventMode
-      const sigDecl = decls.find(decl => ts.isMethodSignature(decl) || ts.isMethodDeclaration(decl)) as ts.SignatureDeclaration | undefined
-      const sig = sigDecl ? this.checker.getSignatureFromDeclaration(sigDecl) : undefined
-      if (sig) {
-        const last = sig.parameters.at(-1)
-        if (last?.name === 'next') meta.eventHasNext = true
-      } else {
-        const propDecl = decls[0]
-        const propType = this.checker.getTypeAtLocation(propDecl)
-        const callSig = propType.getCallSignatures()[0]
-        if (callSig?.parameters.at(-1)?.name === 'next') meta.eventHasNext = true
-      }
-    }
+    if (eventMode !== undefined) meta.eventMode = eventMode
 
     return Object.keys(meta).length ? meta : undefined
   }
@@ -1374,6 +1457,8 @@ class Extractor {
       for (const clause of decl.heritageClauses) {
         if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
         for (const expr of clause.types) {
+          const maps = this.eventMapsIn(expr)
+          if (maps.length) this.eventHosts.set(`${module}:${path}`, [...this.eventHosts.get(`${module}:${path}`) ?? [], ...maps])
           const baseType = this.checker.getTypeAtLocation(expr)
           if (!this.shouldExpandHeritage(baseType, expr)) continue
           for (const prop of this.checker.getPropertiesOfType(baseType)) {
@@ -1493,9 +1578,8 @@ class Extractor {
     const status = this.getStatus(publicDecls, inherited, memberOverloads)
     const { stability } = status
 
-    const isEvent = ownerName === 'Events' && (kind === 'method' || kind === 'property')
     const isClassMember = publicDecls.some(decl => decl.parent && (ts.isClassDeclaration(decl.parent) || ts.isConstructorDeclaration(decl.parent)))
-    const isRuntimeSurface = !!classDecl || ownerName === 'Context' || ownerName === 'Events'
+    const isRuntimeSurface = !!classDecl || ownerName === 'Context'
     const rawName = this.getRawMemberName(primary as ts.ClassElement | ts.TypeElement)
     const isOverride = !!(classDecl && this.isOverrideMember(classDecl, primary, rawName, isStatic))
     const isProtocol = publicDecls.every(decl => this.isProtocolMember(decl, name))
@@ -1514,7 +1598,6 @@ class Extractor {
       kind,
       name,
       required: docRequired,
-      isEvent,
       privateRequired,
       container: inherited,
     })

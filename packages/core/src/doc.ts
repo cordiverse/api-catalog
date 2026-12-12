@@ -9,7 +9,7 @@ function autolink(id: string) {
   return /^[^\s<>]+$/.test(id) ? `<api:${id}>` : undefined
 }
 
-const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'instance', 'rename', 'expands', 'tags'] as const
+const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'mode', 'instance', 'rename', 'expands', 'events', 'tags'] as const
 
 /** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
 export function orderDoc(doc: ApiDoc): ApiDoc | undefined {
@@ -33,7 +33,7 @@ export interface DocLinkResolver {
 
 type LinkNode = ts.JSDocLink | ts.JSDocLinkCode | ts.JSDocLinkPlain
 
-const EVENT_MODES = new Set<string>(['emit', 'parallel', 'serial', 'bail', 'waterfall'])
+const EVENT_MODES = new Set<string>(['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
 const LINK_RE = /^\{@(link|linkcode|linkplain)\s+([^\s|}]+)\s*(?:\|\s*)?([\s\S]*?)\s*\}$/
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\/\S+/i
@@ -336,7 +336,7 @@ export class DocExtractor {
 
 const DOCS_ENTRY_KEYS = [
   'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line', 'endLine',
-  'stability', 'tag', 'deprecated', 'hidden', 'augmented', 'origin', 'signature', 'references', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
+  'stability', 'tag', 'deprecated', 'hidden', 'event', 'augmented', 'origin', 'signature', 'references', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
 ] as const satisfies readonly (keyof DocsEntry)[]
 
 /** Options of {@link createDocsCatalog}. */

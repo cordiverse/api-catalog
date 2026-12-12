@@ -662,6 +662,35 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#effect'].deprecatedOverloads).toEqual(['effect(setup: () => void): void'])
   })
 
+  it('marks events and lists the event maps of the EventEmitter types that a declaration extends', () => {
+    const result = entries(catalog({
+      cordis: {
+        'index.ts': `
+          /** An event emitter. */
+          export class EventEmitter<E> {
+            /** Listen. */
+            on<K extends keyof E>(name: K, listener: E[K]): void {}
+          }
+          /** A fiber. */
+          export class Fiber {}
+          export interface Fiber extends Pick<EventEmitter<Fiber.Events>, 'on'> {}
+          export namespace Fiber {
+            export interface Events {
+              /**
+               * Updated.
+               * @mode emit
+               */
+              update(): void
+            }
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['cordis:Fiber'].doc?.events).toEqual(['cordis:Fiber.Events'])
+    expect(result['cordis:Fiber.Events#update']).toMatchObject({ event: true, doc: { summary: 'Updated.', mode: 'emit' } })
+    expect(result['cordis:Fiber#on'].event).toBeUndefined()
+  })
+
   it('omits documentation unless requested', () => {
     const result = entries(catalog({
       foo: {

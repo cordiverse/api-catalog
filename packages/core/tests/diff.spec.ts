@@ -328,7 +328,7 @@ describe('check', () => {
     ])
   })
 
-  it('validates modifier tag placement, typed JSDoc tags and @mode on Events', () => {
+  it('validates modifier tag placement and typed JSDoc tags', () => {
     const head = catalog({
       foo: {
         'index.ts': `
@@ -355,17 +355,42 @@ describe('check', () => {
             /** @experimental Misplaced summary. */
             badTag(): void {}
           }
+        `,
+      },
+    })
+    expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
+      ['foo:Svc#badTag', 'invalid-tag-position'],
+      ['foo:Svc#badTag', 'missing-jsdoc'],
+      ['foo:Svc#get', 'redundant-jsdoc-type'],
+      ['foo:Svc#missingFirst', 'missing-jsdoc'],
+    ])
+  })
+
+  it('validates the @mode of events, the members of the type arguments of the cordis EventEmitter', () => {
+    const head = catalog({
+      cordis: {
+        'index.ts': `
+          /** An event emitter. */
+          export class EventEmitter<E> {
+            /** Listen. */
+            on<K extends keyof E>(name: K, listener: E[K]): void {}
+          }
           export interface Events {
             /**
              * Valid emit.
              * @mode emit
              */
             'ok/emit'(id: string): void
+            /**
+             * Valid cascade.
+             * @mode cascade
+             */
+            'ok/cascade'(id: string, next: () => void): void
             /** Missing mode. */
             'bad/missing'(id: string): void
             /**
              * Invalid mode value.
-             * @mode broadcast
+             * @mode waterfall
              */
             'bad/value'(id: string): void
             /**
@@ -375,28 +400,70 @@ describe('check', () => {
             'bad/next'(id: string, next: () => void): void
             /**
              * Missing next.
-             * @mode waterfall
+             * @mode cascade
              */
-            'bad/waterfall'(id: string): void
+            'bad/cascade'(id: string): void
             /**
              * Internal event still requires mode.
              * @internal
              */
             'bad/internal'(id: string): void
           }
+          /** A context. */
+          export class Context {}
+          export interface Context extends Pick<EventEmitter<Events>, 'on'> {}
+          /** Not an event map. */
+          export interface Other {
+            /** Not an event. */
+            plain(id: string): void
+          }
+        `,
+      },
+      foo: {
+        'index.ts': `
+          import { EventEmitter } from 'cordis'
+          declare module 'cordis' {
+            interface Events {
+              /** Augmented event without mode. */
+              'foo/missing'(id: string): void
+            }
+          }
+          export interface FooEvents {
+            /** Missing mode. */
+            'missing'(): void
+          }
+          /** A service. */
+          export class Foo {
+            /** The emitter. */
+            events = new EventEmitter<FooEvents>()
+          }
+        `,
+      },
+      // Another class named \`EventEmitter\` declares no event map.
+      bar: {
+        'index.ts': `
+          /** Another emitter. */
+          export class EventEmitter<E> {}
+          export interface BarEvents {
+            /** Not an event. */
+            'missing'(): void
+          }
+          /** A service. */
+          export class Bar {
+            /** The emitter. */
+            events = new EventEmitter<BarEvents>()
+          }
         `,
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:Events#"bad/internal"', 'invalid-event-mode'],
-      ['foo:Events#"bad/missing"', 'invalid-event-mode'],
-      ['foo:Events#"bad/next"', 'invalid-event-mode'],
-      ['foo:Events#"bad/value"', 'invalid-event-mode'],
-      ['foo:Events#"bad/waterfall"', 'invalid-event-mode'],
-      ['foo:Svc#badTag', 'invalid-tag-position'],
-      ['foo:Svc#badTag', 'missing-jsdoc'],
-      ['foo:Svc#get', 'redundant-jsdoc-type'],
-      ['foo:Svc#missingFirst', 'missing-jsdoc'],
+      ['cordis:Events#"bad/cascade"', 'invalid-event-mode'],
+      ['cordis:Events#"bad/internal"', 'invalid-event-mode'],
+      ['cordis:Events#"bad/missing"', 'invalid-event-mode'],
+      ['cordis:Events#"bad/next"', 'invalid-event-mode'],
+      ['cordis:Events#"bad/value"', 'invalid-event-mode'],
+      ['cordis:Events#"foo/missing"', 'invalid-event-mode'],
+      ['foo:FooEvents#missing', 'invalid-event-mode'],
     ])
   })
 
