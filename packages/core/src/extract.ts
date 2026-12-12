@@ -218,6 +218,11 @@ class Extractor {
       const expands = ids.map((target): ApiDocExpand => ({ id: target, code: this.declarationCode(target) }))
       entry.doc = orderDoc({ ...entry.doc, expands })
     }
+    // An inherited member shows the documentation of its origin, including the types that it expands.
+    for (const entry of this.entries.values()) {
+      const expands = entry.origin && this.entries.get(entry.origin)?.doc?.expands
+      if (expands) entry.doc = orderDoc({ ...entry.doc, expands })
+    }
 
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   }

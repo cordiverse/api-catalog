@@ -442,9 +442,13 @@ describe('doc', () => {
         'index.ts': `
           /** A timer. */
           export class Timer {
-            /** Wait. */
-            sleep(ms: number) {}
+            /**
+             * Wait.
+             * @expand Delay
+             */
+            sleep(ms: Delay) {}
           }
+          export type Delay = number
           /** A base. */
           export interface Base {
             /** The id. */
@@ -456,6 +460,8 @@ describe('doc', () => {
       },
     }, { docs: true }))
     expect(result['foo:Context#sleep'].origin).toBe('foo:Timer#sleep')
+    // An inherited member shows the types that its origin expands.
+    expect(result['foo:Context#sleep'].doc).toEqual({ summary: 'Wait.', expands: [{ id: 'foo:Delay', code: 'type Delay = number' }] })
     expect(result['foo:Context#id'].origin).toBe('foo:Base#id')
     expect(result['foo:Timer#sleep'].origin).toBeUndefined()
   })
