@@ -64,6 +64,8 @@ class Extractor {
   private docSources = new Map<string, DocSource>()
   /** The non-internal members of enum entries, whose documentation is extracted with the entries. */
   private enumMembers = new Map<string, { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[]>()
+  /** The ids of the non-internal enum members, such as `cordis:FiberState.ACTIVE`, which links may reference. */
+  private enumMemberIds = new Map<ts.Node, string>()
   private formatFlags: ts.TypeFormatFlags
   private packagesByDepth: WorkspacePackage[] = []
 
@@ -160,9 +162,10 @@ class Extractor {
 
     // Documentation is extracted after all entries are known, so that references resolve to any entry.
     if (!this.docs) return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    const memberIds = new Set(this.enumMemberIds.values())
     const docs = new DocExtractor(this.ts, this.checker, {
       resolveSymbol: symbol => this.resolveEntryId(symbol),
-      hasEntry: id => this.entries.has(id) && this.entries.get(id)!.stability !== 'internal',
+      hasEntry: id => (this.entries.has(id) && this.entries.get(id)!.stability !== 'internal') || memberIds.has(id),
     })
     for (const [id, source] of this.docSources) {
       const entry = this.entries.get(id)!
@@ -186,11 +189,13 @@ class Extractor {
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   }
 
-  /** The identifier of the non-internal entry declared by a symbol, if any. */
+  /** The identifier of the non-internal entry or enum member declared by a symbol, if any. */
   private resolveEntryId(symbol: ts.Symbol): string | undefined {
     for (const decl of this.resolveAlias(symbol).declarations ?? []) {
       const info = this.declToEntry.get(decl)
       if (info) return info.entry.stability === 'internal' ? undefined : info.entry.id
+      const member = this.enumMemberIds.get(decl)
+      if (member) return member
     }
   }
 
@@ -1066,6 +1071,7 @@ class Extractor {
         : this.print(member.name)
       const value = member.initializer && this.print(member.initializer)
       const hidden = this.hasTag(member, 'hidden')
+      if (entry.stability !== 'internal') this.enumMemberIds.set(member, `${entry.id}.${name}`)
       members.push({ decl: member, member: { name, ...(value ? { value } : {}), stability, ...(deprecated ? { deprecated } : {}), ...(hidden ? { hidden } : {}) } })
     }
     this.enumMembers.set(entry.id, members)

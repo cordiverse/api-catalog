@@ -317,6 +317,22 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:State'].members).toBeUndefined()
   })
 
+  it('resolves links to the members of non-internal enums', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          /** A state. */
+          export enum State { A, B }
+          /** @internal */
+          export enum Hidden { C }
+          /** See {@link State.A | \`A\`}, {@link State.B} and {@link Hidden.C}. */
+          export function run() {}
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:run'].doc).toEqual({ summary: 'See [`A`](api:foo:State.A), [`State.B`](api:foo:State.B) and `Hidden.C`.' })
+  })
+
   it('marks entries and enum members tagged @hidden', () => {
     const source = `
       /** A fiber. */

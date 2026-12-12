@@ -5,9 +5,12 @@ import type { TypeScript } from './workspace.ts'
 
 /** Resolves documentation references to catalog entries. */
 export interface DocLinkResolver {
-  /** The identifier of the non-internal entry declared by a symbol, if any. */
+  /**
+   * The identifier of the non-internal entry declared by a symbol, if any. A member of a
+   * non-internal enum is identified as `<enum id>.<member>`, such as `cordis:FiberState.ACTIVE`.
+   */
   resolveSymbol(symbol: ts.Symbol): string | undefined
-  /** Whether a non-internal entry with the identifier exists. */
+  /** Whether a non-internal entry or enum member (see {@link resolveSymbol}) with the identifier exists. */
   hasEntry(id: string): boolean
 }
 

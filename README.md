@@ -173,6 +173,7 @@ Inline links (`{@link X}`, `{@link X | text}`, `{@linkcode X}`, `{@linkplain X}`
 | Reference | Result |
 | --- | --- |
 | Non-internal entry | `[label](api:<entry id>)` |
+| Member of a non-internal enum | `[label](api:<enum id>.<member>)`, such as `api:cordis:FiberState.ACTIVE` |
 | URL | `[label](url)`, or `<url>` without a label |
 | Other | `label` without a link |
 
