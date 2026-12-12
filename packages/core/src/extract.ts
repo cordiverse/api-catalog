@@ -188,6 +188,8 @@ class Extractor {
       const doc = docs.extract(source.decls, entry.module)
       if (doc) entry.doc = doc
       if (source.decls.some(decl => this.hasTag(decl, 'hidden'))) entry.hidden = true
+      const references = this.resolveReferences(entry, source.decls[0])
+      if (Object.keys(references).length) entry.references = references
       const members = this.enumMembers.get(id)
       if (members) {
         entry.members = members.map(({ decl, member }) => {
@@ -355,6 +357,76 @@ class Extractor {
   private getStabilityTag(decls: ts.Node[]): Exclude<Stability, 'stable'> | undefined {
     const names = new Set(decls.flatMap(decl => this.ts.getJSDocTags(decl).map(tag => tag.tagName.text)))
     return STABILITY_TAGS.find(name => names.has(name))
+  }
+
+  /**
+   * Resolves the names in the signature of an entry (see {@link ApiEntry.references}). A name is
+   * a chain of identifiers joined by `.`, outside string literals, which is not the right side of
+   * another name, nor a member or parameter name: a name followed by `:` or `?:` that starts the
+   * signature or follows `{`, `;`, `,`, `(`, `readonly` or `...`. A name resolves to:
+   * 1. the entry or enum member of the symbol that it names in the scope of the declaration;
+   * 2. the entry whose path is the name, within the containers of the entry from the innermost
+   *    one, as types are printed relative to the scope of their declaration, such as `Settled`
+   *    for `Fiber.Settled` on `Fiber#settled`.
+   */
+  private resolveReferences(entry: ApiEntry, location: ts.Node | undefined) {
+    const { ts } = this
+    const references: Record<string, string> = {}
+    const flags = ts.SymbolFlags.Type | ts.SymbolFlags.Value | ts.SymbolFlags.Namespace | ts.SymbolFlags.Alias
+    const scope = new Map<string, ts.Symbol>()
+    if (location) {
+      for (const symbol of this.checker.getSymbolsInScope(location, flags)) {
+        if (!scope.has(symbol.name)) scope.set(symbol.name, symbol)
+      }
+    }
+    const containers = [...entry.path.matchAll(/[#.]/g)].map(match => entry.path.slice(0, match.index)).reverse()
+    const byPath = (name: string) => {
+      for (const container of [...containers, '']) {
+        const id = `${entry.module}:${container ? container + '.' : ''}${name}`
+        const target = this.entries.get(id)
+        if (target && target.stability !== 'internal') return id
+      }
+    }
+    const bySymbol = (parts: string[]) => {
+      let symbol = scope.get(parts[0])
+      for (const part of parts.slice(1)) {
+        if (!symbol) return
+        // A symbol in scope may be the local symbol of an export, which has no exports itself.
+        const resolved = this.resolveAlias(this.checker.getExportSymbolOfSymbol(symbol))
+        symbol = resolved.exports?.get(part as ts.__String)
+          ?? (resolved.flags & ts.SymbolFlags.Enum ? undefined : this.checker.getExportsOfModule(resolved).find(item => item.name === part))
+      }
+      return symbol && this.resolveEntryId(symbol)
+    }
+    // The tokens after which a name followed by `:` is a member or parameter name.
+    const prefixes = new Set([
+      ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.SemicolonToken, ts.SyntaxKind.CommaToken,
+      ts.SyntaxKind.OpenParenToken, ts.SyntaxKind.ReadonlyKeyword, ts.SyntaxKind.DotDotDotToken,
+    ])
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, entry.signature)
+    const tokens: { kind: ts.SyntaxKind; text: string }[] = []
+    for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+      tokens.push({ kind, text: scanner.getTokenText() })
+    }
+    for (let index = 0; index < tokens.length; index++) {
+      if (tokens[index].kind !== ts.SyntaxKind.Identifier || tokens[index - 1]?.kind === ts.SyntaxKind.DotToken) continue
+      const parts = [tokens[index].text]
+      while (tokens[index + 1]?.kind === ts.SyntaxKind.DotToken && tokens[index + 2]?.kind === ts.SyntaxKind.Identifier) {
+        parts.push(tokens[index + 2].text)
+        index += 2
+      }
+      const next = tokens[index + 1]?.kind
+      const labeled = next === ts.SyntaxKind.ColonToken || (next === ts.SyntaxKind.QuestionToken && tokens[index + 2]?.kind === ts.SyntaxKind.ColonToken)
+      const previous = tokens[index - parts.length * 2 + 1]?.kind
+      if (labeled && (previous === undefined || prefixes.has(previous))) continue
+      for (let length = parts.length; length > 0; length--) {
+        const name = parts.slice(0, length).join('.')
+        if (name in references) continue
+        const id = bySymbol(parts.slice(0, length)) ?? byPath(name)
+        if (id) references[name] = id
+      }
+    }
+    return references
   }
 
   /**

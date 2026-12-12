@@ -334,7 +334,7 @@ export class DocExtractor {
 
 const DOCS_ENTRY_KEYS = [
   'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line',
-  'stability', 'tag', 'deprecated', 'hidden', 'signature', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
+  'stability', 'tag', 'deprecated', 'hidden', 'signature', 'references', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
 ] as const satisfies readonly (keyof DocsEntry)[]
 
 /** Create the documentation catalog from the non-internal entries of public packages in a catalog. */

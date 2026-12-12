@@ -244,6 +244,14 @@ export interface ApiEntry {
    */
   overloads?: ApiOverload[]
   /**
+   * The names in {@link signature} that refer to non-internal entries or enum members, mapped to
+   * their identifiers, such as `{ "Settled": "cordis:Fiber.Settled" }`. A dotted name, such as
+   * `Http.RequestConfig`, is mapped as a whole when it refers to an entry, and its prefixes are
+   * mapped when they do. Extracted only with the `docs` option of {@link extract}; {@link diff}
+   * ignores it.
+   */
+  references?: Record<string, string>
+  /**
    * The non-internal members of an enum, in declaration order. Extracted only with the `docs`
    * option of {@link extract}; {@link diff} ignores it, as the signature contains the members.
    */
@@ -346,7 +354,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'signature' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

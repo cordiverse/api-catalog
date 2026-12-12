@@ -354,6 +354,54 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#settled'].doc).toBeUndefined()
   })
 
+  it('maps the names in signatures to the entries that they refer to', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          /** The context. */
+          export class Context {}
+        `,
+      },
+      foo: {
+        'index.ts': `
+          import { Context } from 'core'
+
+          /** A state. */
+          export enum State { A, B }
+          /** @internal */
+          export interface Hidden {}
+
+          /** A fiber. */
+          export class Fiber<T = unknown> {
+            /** The context. */
+            ctx!: Context
+            /** The result. */
+            settled?: Fiber.Settled<T>
+            /** Run. */
+            run(options: Fiber.Options, hidden?: Hidden): Promise<T> { return null! }
+            /** A literal. */
+            literal!: { Context: 'Context'; state: State.A }
+            /** A conditional. */
+            conditional!: T extends string ? Context : State
+          }
+          export namespace Fiber {
+            /** A result. */
+            export type Settled<T> = { value: T }
+            /** Options. */
+            export interface Options {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:Fiber#ctx'].references).toEqual({ Context: 'core:Context' })
+    expect(result['foo:Fiber#settled'].references).toEqual({ Settled: 'foo:Fiber.Settled' })
+    expect(result['foo:Fiber#run'].references).toEqual({ Options: 'foo:Fiber.Options' })
+    // Member names and string literals are not references; enum members are.
+    expect(result['foo:Fiber#literal'].references).toEqual({ 'State.A': 'foo:State.A', State: 'foo:State' })
+    expect(result['foo:Fiber#conditional'].references).toEqual({ Context: 'core:Context', State: 'foo:State' })
+    expect(entries(catalog({ foo: { 'index.ts': 'export class A { b!: A }' } }))['foo:A#b'].references).toBeUndefined()
+  })
+
   it('resolves links to the members of non-internal enums', () => {
     const result = entries(catalog({
       foo: {
