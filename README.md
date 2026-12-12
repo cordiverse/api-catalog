@@ -159,6 +159,7 @@ An entry may also have the following fields, which are extracted only with the d
 
 - `members`: the non-internal members of an enum in declaration order, each with its `name`, its initializer as written (`value`, absent for an implicit value), its `stability`, `deprecated` and `hidden` fields and the documentation of its own JSDoc comment (`doc`).
 - `hidden`: `true` when the entry is tagged with `@hidden`, which omits it from the members that the documentation of its container lists.
+- `augmented`: `true` when the member is declared in a module augmentation (a `declare module '<specifier>'` block of a module file), by its own declarations or by the `extends` clause that it is expanded from, such as `Context#fiber` declared in `fiber.ts`. The documentation of its container omits it, as the module that declares it documents it.
 
 An `@expand <reference>` tag shows the declaration of a type alias or interface in the documentation of the entry, such as `@expand Settled` on `Fiber#settled`. The reference is an entry id or a path resolved against the containers of the entry from the innermost one, so `Settled` and `Fiber.Settled` both resolve to `Fiber.Settled`. The `doc.expands` field lists the types in source order, each with its `id` and its `code`: the source text of its declarations without their JSDoc comments and the `export` and `declare` modifiers.
 

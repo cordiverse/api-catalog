@@ -436,6 +436,66 @@ describe('doc', () => {
     expect(result['foo:run'].doc).toEqual({ summary: 'See [`A`](api:foo:State.A), <api:foo:State.B> and `Hidden.C`.' })
   })
 
+  it('marks members declared in module augmentations', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          export * from './context.ts'
+          export * from './fiber.ts'
+        `,
+        'context.ts': `
+          /** A base. */
+          export interface Base {
+            /** The id. */
+            id: number
+          }
+
+          export interface Context extends Base {
+            /** The name. */
+            name: string
+          }
+
+          /** The context. */
+          export class Context {
+            /** Use a plugin. */
+            use() {}
+          }
+        `,
+        'fiber.ts': `
+          import { Base } from './context.ts'
+
+          declare module './context.ts' {
+            interface Context extends Pick<Fiber, 'effect'> {
+              /** The fiber. */
+              fiber: Fiber
+            }
+          }
+
+          /** A fiber. */
+          export class Fiber {
+            /** Register an effect. */
+            effect() {}
+          }
+        `,
+      },
+      timer: {
+        'index.ts': `
+          import 'core'
+
+          declare module 'core' {
+            interface Context {
+              /** Sleep. */
+              sleep(ms: number): Promise<void>
+            }
+          }
+        `,
+      },
+    }, { docs: true }))
+    const augmented = Object.values(result).filter(entry => entry.augmented).map(entry => entry.id).sort()
+    expect(augmented).toEqual(['core:Context#effect', 'core:Context#fiber', 'core:Context#sleep'])
+    expect(entries(catalog({ foo: { 'index.ts': 'export interface A {}\ndeclare module \'./index.ts\' { interface A { x: 1 } }' } }))['foo:A#x'].augmented).toBeUndefined()
+  })
+
   it('marks entries and enum members tagged @hidden', () => {
     const source = `
       /** A fiber. */

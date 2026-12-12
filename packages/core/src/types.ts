@@ -279,6 +279,15 @@ export interface ApiEntry {
    * option of {@link extract}; {@link diff} ignores it, as the signature contains the members.
    */
   members?: ApiEnumMember[]
+  /**
+   * Whether this member is declared in a module augmentation (a `declare module '<specifier>'`
+   * block of a module file), by its own declarations or by the `extends` clause that it is
+   * expanded from, such as `Context#fiber` and `Context#effect` declared in `fiber.ts`. The
+   * documentation of its container omits it, as the module that declares it documents it.
+   * It is not part of the API: {@link diff} ignores it. Extracted only with the `docs` option
+   * of {@link extract}.
+   */
+  augmented?: boolean
   /** Whether this member was expanded from an `interface extends` clause. */
   inherited?: boolean
   /** Whether this top-level declaration is exported only via `export default`, not as a named export. */
@@ -377,7 +386,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'augmented' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

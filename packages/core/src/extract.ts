@@ -1314,7 +1314,9 @@ class Extractor {
     }
     const status = this.getStatus(publicDecls, inherited)
     const primary = publicDecls[0] ?? expr
-    this.add({ module, path, name, kind, ...status, signature, inherited: true }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
+    // The member is contributed by the interface declaration whose `extends` clause contains `expr`.
+    const augmented = this.docs && this.isAugmentation(expr)
+    this.add({ module, path, name, kind, ...status, signature, inherited: true, ...(augmented ? { augmented } : {}) }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
   }
 
   private getMemberKind(decl: ts.Declaration): ApiKind {
@@ -1407,12 +1409,14 @@ class Extractor {
       ? this.findMutableArrayParams(publicDecls, sameKind, classDecl)
       : []
     const redundantPublic = sameKind.some(decl => this.hasRedundantPublic(decl))
+    const augmented = this.docs && sameKind.every(decl => this.isAugmentation(decl))
     const entry = this.add({
       module,
       path,
       name,
       kind,
       ...status,
+      ...(augmented ? { augmented } : {}),
       signature,
       ...(jsdoc ? { jsdoc } : {}),
       ...(mutableArrayParams.length ? { mutableArrayParams } : {}),
@@ -2261,6 +2265,15 @@ class Extractor {
     }
 
     return result.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+  }
+
+  /** Whether a node is in a module augmentation: a `declare module '<specifier>'` block of a module file. */
+  private isAugmentation(node: ts.Node): boolean {
+    if (!this.ts.isExternalModule(node.getSourceFile())) return false
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (this.ts.isModuleDeclaration(parent) && this.ts.isStringLiteral(parent.name)) return true
+    }
+    return false
   }
 
   private isAmbientModuleMember(decl: ts.Declaration): boolean {
