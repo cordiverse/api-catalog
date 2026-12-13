@@ -748,7 +748,7 @@ describe('doc', () => {
 })
 
 describe('createDocsCatalog', () => {
-  it('keeps non-internal entries of public packages keyed by identifier', () => {
+  it('keeps non-internal entries of all packages keyed by identifier', () => {
     const { entries } = catalog({
       foo: {
         'index.ts': `
@@ -771,7 +771,7 @@ describe('createDocsCatalog', () => {
     const docs = createDocsCatalog(entries, '0123456789abcdef')
     expect(docs.schema_version).toBe(DOCS_SCHEMA_VERSION)
     expect(docs.source_commit).toBe('0123456789abcdef')
-    expect(Object.keys(docs.entries)).toEqual(['foo:A', 'foo:A#foo'])
+    expect(Object.keys(docs.entries)).toEqual(['bar:B', 'foo:A', 'foo:A#foo'])
     expect(docs.entries['foo:A#foo']).toEqual({
       id: 'foo:A#foo',
       module: 'foo',

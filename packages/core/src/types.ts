@@ -503,7 +503,7 @@ export type DocsEntry = Pick<
 
 /**
  * The catalog consumed by the documentation site, written to `docs/.release/api-catalog.json`.
- * It contains the non-internal entries of the public (not `"private": true`) packages of a workspace.
+ * It contains the non-internal entries of all packages of a workspace, including packages marked `"private": true`.
  */
 export interface DocsCatalog {
   /** The version of the documentation catalog format. */

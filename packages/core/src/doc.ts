@@ -352,11 +352,11 @@ export interface DocsCatalogOptions {
   subdir?: string
 }
 
-/** Create the documentation catalog from the non-internal entries of public packages in a catalog. */
+/** Create the documentation catalog from the non-internal entries of a catalog. */
 export function createDocsCatalog(entries: readonly ApiEntry[], sourceCommit: string, options: DocsCatalogOptions = {}): DocsCatalog {
   const result: Record<string, DocsEntry> = {}
   for (const entry of [...entries].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
-    if (entry.stability === 'internal' || entry.private) continue
+    if (entry.stability === 'internal') continue
     const item: Record<string, unknown> = {}
     for (const key of DOCS_ENTRY_KEYS) {
       if (entry[key] !== undefined) item[key] = entry[key]
