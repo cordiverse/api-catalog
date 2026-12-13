@@ -335,17 +335,17 @@ describe('doc', () => {
     expect(result['foo:Fiber'].doc).toEqual({ summary: 'A fiber.' })
   })
 
-  it('shows the declarations of the types referenced by @expand', () => {
+  it('shows the declarations of the types referenced by @expandType', () => {
     const source = `
       /** A fiber. */
       export class Fiber {
         /**
          * The result.
-         * @expand Settled
-         * @expand Fiber.Options
+         * @expandType Settled
+         * @expandType Fiber.Options
          */
         settled?: Fiber.Settled
-        /** @expand foo:Fiber.Settled */
+        /** @expandType foo:Fiber.Settled */
         last?: Fiber.Settled
       }
       export namespace Fiber {
@@ -364,11 +364,12 @@ describe('doc', () => {
     expect(result['foo:Fiber#settled'].doc).toEqual({
       summary: 'The result.',
       expands: [
-        { id: 'foo:Fiber.Settled', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' },
-        { id: 'foo:Fiber.Options', code: 'interface Options {\n  /** The timeout. */\n  timeout?: number\n}' },
+        { id: 'foo:Fiber.Settled', mode: 'code', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' },
+        // An interface that is not the type of a parameter is shown as code by default.
+        { id: 'foo:Fiber.Options', mode: 'code', code: 'interface Options {\n  /** The timeout. */\n  timeout?: number\n}' },
       ],
     })
-    expect(result['foo:Fiber#last'].doc).toEqual({ expands: [{ id: 'foo:Fiber.Settled', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' }] })
+    expect(result['foo:Fiber#last'].doc).toEqual({ expands: [{ id: 'foo:Fiber.Settled', mode: 'code', code: 'type Settled =\n  | { ok: true } // succeeded\n  | { ok: false }' }] })
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#settled'].doc).toBeUndefined()
   })
 
@@ -379,7 +380,7 @@ describe('doc', () => {
       export class Fiber {
         /**
          * Register an effect.
-         * @expand Effect
+         * @expandType Effect
          */
         effect(setup: () => Effect): void
         effect(setup: () => Promise<Effect>): Promise<void>
@@ -389,10 +390,48 @@ describe('doc', () => {
       export interface Context extends Pick<Fiber, 'effect'> {}
     `
     const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
-    const expands = [{ id: 'foo:Effect', code: 'type Effect = () => void' }]
+    const expands = [{ id: 'foo:Effect', mode: 'code', code: 'type Effect = () => void' }]
     for (const id of ['foo:Fiber#effect', 'foo:Context#effect']) {
       expect(result[id].overloads!.map(overload => overload.doc)).toEqual([{ summary: 'Register an effect.', expands }, undefined])
     }
+  })
+
+  it('expands interfaces by their own @expand tags and in modes declared by @expandType', () => {
+    const source = `
+      /** Options. */
+      export interface Options {
+        /** The label. */
+        label?: string
+      }
+      /**
+       * A config.
+       * @expand section
+       */
+      export interface Config {}
+      /** @expand */
+      export type Delay = number
+      /** A fiber. */
+      export class Fiber {
+        /**
+         * Run.
+         * @expandType Options
+         */
+        run(options?: Options): void {}
+        /**
+         * Start.
+         * @expandType Options section
+         * @preventExpand Config
+         */
+        start(config: Config): Options { return {} }
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    // An interface that is the type of a parameter is shown as a list by default.
+    expect(result['foo:Fiber#run'].doc?.expands).toEqual([{ id: 'foo:Options', mode: 'list', code: expect.any(String) }])
+    expect(result['foo:Fiber#start'].doc?.expands).toEqual([{ id: 'foo:Options', mode: 'section', code: expect.any(String) }])
+    expect(result['foo:Fiber#start'].doc?.preventExpands).toEqual(['foo:Config'])
+    expect(result['foo:Config'].doc?.expand).toEqual({ id: 'foo:Config', mode: 'section', code: 'interface Config {}' })
+    expect(result['foo:Delay'].doc?.expand).toEqual({ id: 'foo:Delay', mode: 'code', code: 'type Delay = number' })
   })
 
   it('maps the names in signatures to the entries that they refer to', () => {
@@ -467,7 +506,7 @@ describe('doc', () => {
           export class Timer {
             /**
              * Wait.
-             * @expand Delay
+             * @expandType Delay
              */
             sleep(ms: Delay) {}
           }
@@ -484,7 +523,7 @@ describe('doc', () => {
     }, { docs: true }))
     expect(result['foo:Context#sleep'].origin).toBe('foo:Timer#sleep')
     // An inherited member shows the types that its origin expands.
-    expect(result['foo:Context#sleep'].doc).toEqual({ summary: 'Wait.', expands: [{ id: 'foo:Delay', code: 'type Delay = number' }] })
+    expect(result['foo:Context#sleep'].doc).toEqual({ summary: 'Wait.', expands: [{ id: 'foo:Delay', mode: 'code', code: 'type Delay = number' }] })
     expect(result['foo:Context#id'].origin).toBe('foo:Base#id')
     expect(result['foo:Timer#sleep'].origin).toBeUndefined()
   })

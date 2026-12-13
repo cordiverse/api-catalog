@@ -109,10 +109,17 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
       add('redundant-stability-tag', msg, `${item.reason}:${item.tag}`)
     }
     for (const item of jsdoc.invalidExpandTags ?? []) {
-      const msg = item.reason === 'unresolved'
-        ? `${entry.kind} ${entry.id} has @expand "${item.name}", which does not resolve to an entry.`
-        : `${entry.kind} ${entry.id} has @expand "${item.name}", which is not a type alias or interface.`
-      add('invalid-expand-tag', msg, `${item.reason}:${item.name}`)
+      const tag = `${entry.kind} ${entry.id} has @${item.tag} "${item.name}"`
+      const msg = {
+        'unresolved': `${tag}, which does not resolve to an entry.`,
+        'not-type': `${tag}, which is not a type alias or interface.`,
+        'invalid-mode': `${tag}, whose mode is not code, list or section.`,
+        'not-interface': `${tag}, whose mode applies only to an interface.`,
+        'no-parameter': `${tag}, whose mode list requires a parameter of that type.`,
+        'not-declaration': `${tag}, which applies only to a type alias or interface; use @expandType <reference> to expand a type in the documentation of an entry.`,
+        'not-expanded': `${tag}, which names a type without an @expand tag.`,
+      }[item.reason]
+      add('invalid-expand-tag', msg, `${item.tag}:${item.reason}:${item.name}`)
     }
     for (const item of jsdoc.invalidInstanceTags ?? []) {
       const msg = item.reason === 'not-identifier'
@@ -286,7 +293,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
  * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties.
  * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration; `@deprecated` may combine with `@experimental` or `@internal`.
- * - `invalid-expand-tag`: `@expand` tags must reference a type alias or interface, resolved against the containers of the entry or as an entry id.
+ * - `invalid-expand-tag`: `@expandType <reference> [mode]` must reference a type alias or interface with a valid mode (`list` and `section` for interfaces, `list` for the type of a parameter); `@expand [mode]` must be placed on a type alias or interface; `@preventExpand <reference>` must reference a type with an `@expand` tag.
  * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
  * - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
  * - `invalid-event-dispatch`: events (see {@link ApiEntry.event}) must carry a valid `@dispatch`; `cascade` dispatches exactly the events whose last parameter is `next`.

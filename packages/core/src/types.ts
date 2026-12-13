@@ -46,12 +46,31 @@ export interface InvalidParamTag {
   reason: 'unknown' | 'non-callable' | 'param-property'
 }
 
-/** An invalid `@expand` tag found on an entry's JSDoc. */
+/**
+ * How the documentation shows an expanded type (see {@link ApiDocExpand}):
+ * - `code`: the declaration of the type in a code block;
+ * - `list`: the fields of an interface below the parameter of that type;
+ * - `section`: the interface and its members under headings of their own.
+ */
+export type ExpandMode = 'code' | 'list' | 'section'
+
+/** An invalid `@expand`, `@expandType` or `@preventExpand` tag found on an entry's JSDoc. */
 export interface InvalidExpandTag {
-  /** The reference written in `@expand`. */
+  /** The name of the tag. */
+  tag: 'expand' | 'expandType' | 'preventExpand'
+  /** The text of the tag, such as `EventOptions list`. */
   name: string
-  /** Why the `@expand` tag is invalid. */
-  reason: 'unresolved' | 'not-type'
+  /**
+   * Why the tag is invalid:
+   * - `unresolved`: the reference does not resolve to an entry;
+   * - `not-type`: the reference resolves to an entry other than a type alias or interface;
+   * - `invalid-mode`: the mode is not `code`, `list` or `section`, or the text has extra words;
+   * - `not-interface`: the mode `list` or `section` applies to a type alias;
+   * - `no-parameter`: the mode `list` applies to a type that no parameter of the entry refers to;
+   * - `not-declaration`: `@expand` is placed on an entry other than a type alias or interface;
+   * - `not-expanded`: `@preventExpand` names a type without a valid `@expand` tag.
+   */
+  reason: 'unresolved' | 'not-type' | 'invalid-mode' | 'not-interface' | 'no-parameter' | 'not-declaration' | 'not-expanded'
 }
 
 /** An invalid `@instance` tag found on an entry's JSDoc. */
@@ -109,9 +128,13 @@ export interface JsDocMeta {
   eventHasNext?: boolean
   /** Whether the entry is an underscore-prefixed member on a non-internal class (requiring `private` rather than `@internal`). */
   privateRequired?: boolean
-  /** The references of the `@expand` tags, as written and in source order. */
-  expands?: string[]
-  /** Invalid `@expand` tags (an unresolved reference, or a reference to an entry other than a type alias or interface). */
+  /** The texts of the `@expandType` tags, as written and in source order. */
+  expandTypes?: string[]
+  /** The text of the first `@expand` tag, which is empty or a mode, if any. */
+  expand?: string
+  /** The references of the `@preventExpand` tags, as written and in source order. */
+  preventExpands?: string[]
+  /** Invalid `@expand`, `@expandType` and `@preventExpand` tags (see {@link InvalidExpandTag}). */
   invalidExpandTags?: InvalidExpandTag[]
   /** The name declared by the first valid `@instance` tag. */
   instance?: string
@@ -131,10 +154,18 @@ export interface ApiDocParam {
   text: string
 }
 
-/** The declaration of a type that the documentation of an entry shows, declared by an `@expand` tag. */
+/**
+ * A type that the documentation of an entry shows, declared by an `@expandType` tag of the entry
+ * or by an `@expand` tag of the type.
+ */
 export interface ApiDocExpand {
   /** The identifier of the type alias or interface, such as `cordis:Fiber.Settled`. */
   id: string
+  /**
+   * How the type is shown. Without a mode in the tag, an interface that a parameter of the
+   * entry refers to is shown as a `list`, and another type as `code`.
+   */
+  mode: ExpandMode
   /**
    * The source text of its declarations, joined by blank lines, without their JSDoc comments
    * and the `export` and `declare` modifiers, and with the indentation of the declarations removed.
@@ -203,15 +234,25 @@ export interface ApiDoc {
    */
   rename?: string
   /**
-   * The types declared by the `@expand` tags of the entry, in source order. A reference is
-   * resolved against the containers of the entry from the innermost one (so `Settled` and
-   * `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is an entry id.
-   * The documentation of an entry contains the types of the tags of all its declarations, and
-   * the documentation of an overload those of the tags of its own declarations. A member
-   * expanded from an `extends` clause has the types of the member that it is expanded from
-   * ({@link ApiEntry.origin}).
+   * The types declared by the `@expandType <reference> [mode]` tags of the entry, in source
+   * order. A reference is resolved against the containers of the entry from the innermost one
+   * (so `Settled` and `Fiber.Settled` on `Fiber#settled` both resolve to `Fiber.Settled`), or is
+   * an entry id. The documentation of an entry contains the types of the tags of all its
+   * declarations, and the documentation of an overload those of the tags of its own
+   * declarations. A member expanded from an `extends` clause has the types of the member that
+   * it is expanded from ({@link ApiEntry.origin}).
    */
   expands?: ApiDocExpand[]
+  /**
+   * The expansion of a type alias or interface declared by its own `@expand [mode]` tag: every
+   * entry whose signature refers to the type shows it, except for the entries that prevent it
+   * (see {@link preventExpands}). Its mode is `list` for an interface and `code` for a type
+   * alias without a mode in the tag; the mode `list` applies only where a parameter refers to
+   * the type.
+   */
+  expand?: ApiDocExpand
+  /** The ids of the types whose own `@expand` tags the entry ignores, declared by `@preventExpand` tags. */
+  preventExpands?: string[]
   /**
    * The ids of the event maps of a class or interface: the type arguments of the `EventEmitter`
    * types that it extends, such as `cordis:Fiber.Events` for `Fiber`, which extends
@@ -221,7 +262,8 @@ export interface ApiDoc {
   /**
    * The other block tags, in source order, excluding the modifier tags `@experimental`,
    * `@internal` and `@hidden`, which are reflected in {@link ApiEntry.stability} and
-   * {@link ApiEntry.hidden}, `@expand`, `@instance`, `@rename` and the tags above.
+   * {@link ApiEntry.hidden}, `@expand`, `@expandType`, `@preventExpand`, `@instance`,
+   * `@rename` and the tags above.
    */
   tags?: ApiDocTag[]
 }

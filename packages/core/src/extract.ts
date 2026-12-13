@@ -1,6 +1,6 @@
 import { relative, resolve, sep } from 'node:path'
 import type * as ts from 'typescript'
-import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type InternalAccess, type InvalidExpandTag, type InvalidInstanceTag, type InvalidParamTag, type InvalidRenameTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
+import { type ApiDocExpand, type ApiEntry, type ApiEnumMember, type ApiKind, type ApiOverload, type Catalog, type DeprecatedUsage, type Directive, type ExpandMode, type InternalAccess, type InvalidExpandTag, type InvalidInstanceTag, type InvalidParamTag, type InvalidRenameTag, type JsDocMeta, type RedundantStabilityTag, SCHEMA_VERSION, type Stability, type StabilityTag } from './types.ts'
 import { DocExtractor, formatPropertyName, orderDoc } from './doc.ts'
 import { getWorkspacePackages, loadTypeScript, type TypeScript, type WorkspacePackage } from './workspace.ts'
 
@@ -48,6 +48,8 @@ interface Inherited {
 const UNDERSCORE_KINDS = new Set<ApiKind>(['class', 'function', 'method', 'property'])
 const BUILTIN_TYPE_PACKAGES = new Set(['typescript', '@types/node', 'undici-types'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
+/** The modes of the expansion tags (see {@link ExpandMode}). */
+const EXPAND_MODES = new Set<string>(['code', 'list', 'section'] satisfies ExpandMode[])
 const PROTOCOL_SYMBOL_RE = /^\[(Symbol\.|(?:Service|symbols)\.(?:init|invoke|metadata)\]$)/
 const MUTATING_ARRAY_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
 const DIRECTIVE_PREFIX_RE = /^\/\/\s*api-catalog:(.*)$/
@@ -171,21 +173,8 @@ class Extractor {
 
     this.markEvents()
 
-    // `@expand` tags are resolved after all entries are known.
-    const expanded = new Map<string, string[]>()
-    for (const entry of this.entries.values()) {
-      if (!entry.jsdoc?.expands) continue
-      const ids: string[] = []
-      const invalid: InvalidExpandTag[] = []
-      for (const name of entry.jsdoc.expands) {
-        const target = this.resolveExpand(entry, name)
-        if (!target) invalid.push({ name, reason: 'unresolved' })
-        else if (target.kind !== 'type' && target.kind !== 'interface') invalid.push({ name, reason: 'not-type' })
-        else if (!ids.includes(target.id)) ids.push(target.id)
-      }
-      if (invalid.length) entry.jsdoc.invalidExpandTags = invalid
-      if (ids.length) expanded.set(entry.id, ids)
-    }
+    // The expansion tags are resolved after all entries are known.
+    const { expanded, typeExpands, prevented } = this.resolveExpansions()
 
     // Documentation is extracted after all entries are known, so that references resolve to any entry.
     if (!this.docs) return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -230,10 +219,18 @@ class Extractor {
         return { signature: relative, ...(doc ? { doc } : {}), ...(deprecated ? { deprecated } : {}), ...(tagged ? { hidden: tagged } : {}) }
       })
     }
-    for (const [id, ids] of expanded) {
+    for (const [id, items] of expanded) {
       const entry = this.entries.get(id)!
-      const expands = ids.map((target): ApiDocExpand => ({ id: target, code: this.declarationCode(target) }))
+      const expands = items.map(({ id, mode }): ApiDocExpand => ({ id, mode, code: this.declarationCode(id) }))
       entry.doc = orderDoc({ ...entry.doc, expands })
+    }
+    for (const [id, mode] of typeExpands) {
+      const entry = this.entries.get(id)!
+      entry.doc = orderDoc({ ...entry.doc, expand: { id, mode, code: this.declarationCode(id) } })
+    }
+    for (const [id, ids] of prevented) {
+      const entry = this.entries.get(id)!
+      entry.doc = orderDoc({ ...entry.doc, preventExpands: ids })
     }
     // A container lists the events of the event maps of the `EventEmitter` types that it extends.
     for (const [id, maps] of this.eventHosts) {
@@ -242,10 +239,12 @@ class Extractor {
       const events = [...new Set(maps.map(map => this.resolveEntryId(map)).filter((id): id is string => !!id))]
       if (events.length) entry.doc = orderDoc({ ...entry.doc, events })
     }
-    // An inherited member shows the documentation of its origin, including the types that it expands.
+    // An inherited member shows the documentation of its origin, including the types that it
+    // expands and the expansions that it prevents.
     for (const entry of this.entries.values()) {
-      const expands = entry.origin && this.entries.get(entry.origin)?.doc?.expands
-      if (expands) entry.doc = orderDoc({ ...entry.doc, expands })
+      const origin = entry.origin ? this.entries.get(entry.origin)?.doc : undefined
+      if (origin?.expands) entry.doc = orderDoc({ ...entry.doc, expands: origin.expands })
+      if (origin?.preventExpands) entry.doc = orderDoc({ ...entry.doc, preventExpands: origin.preventExpands })
     }
 
     return [...this.entries.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -575,7 +574,7 @@ class Extractor {
   }
 
   /**
-   * Resolves the reference of an `@expand` tag of an entry: an entry id, or a path resolved
+   * Resolves the reference of an `@expandType` or `@preventExpand` tag of an entry: an entry id, or a path resolved
    * against the containers of the entry from the innermost one, such as `Fiber.Settled` and
    * then `Settled` for `Fiber#settled`.
    */
@@ -589,21 +588,113 @@ class Extractor {
   }
 
   /**
-   * The types declared by the `@expand` tags of the declarations of an overload, resolved
+   * The types declared by the `@expandType` tags of the declarations of an overload, resolved
    * against the containers of the entry, or of its origin for an inherited entry, as the tags
-   * are written there. Invalid tags are reported on the entry that declares them.
+   * are written there. Invalid tags are omitted; they are reported on the entry that declares them.
    */
   private overloadExpands(entry: ApiEntry, decls: readonly ts.Node[]): ApiDocExpand[] {
     const base = (entry.origin && this.entries.get(entry.origin)) || entry
-    const ids: string[] = []
+    const items: ApiDocExpand[] = []
     for (const decl of decls) {
       for (const tag of this.getOwnJsDocTags(decl)) {
-        if (tag.tagName.text !== 'expand') continue
-        const target = this.resolveExpand(base, this.commentText(tag.comment))
-        if (target && (target.kind === 'type' || target.kind === 'interface') && !ids.includes(target.id)) ids.push(target.id)
+        if (tag.tagName.text !== 'expandType') continue
+        const item = this.resolveExpandType(base, decls, this.commentText(tag.comment))
+        if ('id' in item && !items.some(other => other.id === item.id)) items.push({ ...item, code: this.declarationCode(item.id) })
       }
     }
-    return ids.map(id => ({ id, code: this.declarationCode(id) }))
+    return items
+  }
+
+  /** Splits the text of an expansion tag into its words: a reference and a mode, or a mode. */
+  private expandWords(text: string) {
+    return text.split(/\s+/).filter(Boolean)
+  }
+
+  /**
+   * Resolves an `@expandType <reference> [mode]` tag of an entry declared by `decls` (see
+   * {@link ApiDocExpand.mode} for the default mode), or returns the reason of its invalidity.
+   */
+  private resolveExpandType(entry: ApiEntry, decls: readonly ts.Node[], text: string): { id: string; mode: ExpandMode } | { reason: InvalidExpandTag['reason'] } {
+    const [reference, mode, ...rest] = this.expandWords(text)
+    const target = reference === undefined ? undefined : this.resolveExpand(entry, reference)
+    if (!target) return { reason: 'unresolved' }
+    if (target.kind !== 'type' && target.kind !== 'interface') return { reason: 'not-type' }
+    if (rest.length || (mode !== undefined && !EXPAND_MODES.has(mode))) return { reason: 'invalid-mode' }
+    if (mode && mode !== 'code' && target.kind !== 'interface') return { reason: 'not-interface' }
+    const parameter = this.parameterRefers(decls, target.id)
+    if (mode === 'list' && !parameter) return { reason: 'no-parameter' }
+    return { id: target.id, mode: (mode as ExpandMode | undefined) ?? (target.kind === 'interface' && parameter ? 'list' : 'code') }
+  }
+
+  /** Whether the type of a parameter of a declaration refers to the entry with the id. */
+  private parameterRefers(decls: readonly ts.Node[], id: string) {
+    const { ts } = this
+    let found = false
+    const visit = (node: ts.Node) => {
+      if (found) return
+      if (ts.isTypeReferenceNode(node)) {
+        const symbol = this.checker.getSymbolAtLocation(node.typeName)
+        if (symbol && this.resolveAlias(symbol).declarations?.some(decl => this.declToEntry.get(decl)?.entry.id === id)) {
+          found = true
+          return
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    for (const decl of decls) {
+      const signature = ts.isFunctionLike(decl) ? decl
+        : (ts.isPropertySignature(decl) || ts.isPropertyDeclaration(decl)) && decl.type && ts.isFunctionTypeNode(decl.type) ? decl.type
+          : undefined
+      for (const param of signature?.parameters ?? []) {
+        if (param.type) visit(param.type)
+      }
+    }
+    return found
+  }
+
+  /**
+   * Resolves the expansion tags of the entries:
+   * - `expanded`: the types of the `@expandType` tags of each entry;
+   * - `typeExpands`: the modes of the type aliases and interfaces with an `@expand` tag;
+   * - `prevented`: the types of the `@preventExpand` tags of each entry, which have `@expand` tags.
+   *
+   * Invalid tags are recorded in the JSDoc metadata of their entries.
+   */
+  private resolveExpansions() {
+    const expanded = new Map<string, { id: string; mode: ExpandMode }[]>()
+    const typeExpands = new Map<string, ExpandMode>()
+    const prevented = new Map<string, string[]>()
+    const invalid = (entry: ApiEntry, item: InvalidExpandTag) => {
+      entry.jsdoc!.invalidExpandTags = [...entry.jsdoc!.invalidExpandTags ?? [], item]
+    }
+    for (const entry of this.entries.values()) {
+      const text = entry.jsdoc?.expand
+      if (text === undefined) continue
+      const [mode, ...rest] = this.expandWords(text)
+      if (entry.kind !== 'type' && entry.kind !== 'interface') invalid(entry, { tag: 'expand', name: text, reason: 'not-declaration' })
+      else if (rest.length || (mode !== undefined && !EXPAND_MODES.has(mode))) invalid(entry, { tag: 'expand', name: text, reason: 'invalid-mode' })
+      else if (mode && mode !== 'code' && entry.kind !== 'interface') invalid(entry, { tag: 'expand', name: text, reason: 'not-interface' })
+      else typeExpands.set(entry.id, (mode as ExpandMode | undefined) ?? (entry.kind === 'interface' ? 'list' : 'code'))
+    }
+    for (const entry of this.entries.values()) {
+      const decls = this.entryMeta.get(entry.id)?.decls ?? []
+      const items: { id: string; mode: ExpandMode }[] = []
+      for (const text of entry.jsdoc?.expandTypes ?? []) {
+        const item = this.resolveExpandType(entry, decls, text)
+        if ('reason' in item) invalid(entry, { tag: 'expandType', name: text, reason: item.reason })
+        else if (!items.some(other => other.id === item.id)) items.push(item)
+      }
+      if (items.length) expanded.set(entry.id, items)
+      const ids: string[] = []
+      for (const reference of entry.jsdoc?.preventExpands ?? []) {
+        const target = this.resolveExpand(entry, reference)
+        if (!target) invalid(entry, { tag: 'preventExpand', name: reference, reason: 'unresolved' })
+        else if (!typeExpands.has(target.id)) invalid(entry, { tag: 'preventExpand', name: reference, reason: 'not-expanded' })
+        else if (!ids.includes(target.id)) ids.push(target.id)
+      }
+      if (ids.length) prevented.set(entry.id, ids)
+    }
+    return { expanded, typeExpands, prevented }
   }
 
   /** The source text of the type alias and interface declarations of an entry (see {@link ApiDocExpand.code}). */
@@ -860,7 +951,9 @@ class Extractor {
       && name.startsWith('_')
       && container?.stability === 'experimental'
 
-    const expands: string[] = []
+    const expandTypes: string[] = []
+    const preventExpands: string[] = []
+    let expand: string | undefined
     const invalidInstanceMap = new Map<string, InvalidInstanceTag>()
     const invalidRenameMap = new Map<string, InvalidRenameTag>()
     for (const decl of decls) {
@@ -893,9 +986,14 @@ class Extractor {
           stabilityTags.push(tag)
           seenStability.set(stab, (seenStability.get(stab) ?? 0) + 1)
         }
-        if (tagName === 'expand') {
+        if (tagName === 'expandType') {
+          const text = this.commentText(tag.comment)
+          if (!expandTypes.includes(text)) expandTypes.push(text)
+        }
+        if (tagName === 'expand' && expand === undefined) expand = this.commentText(tag.comment)
+        if (tagName === 'preventExpand') {
           const reference = this.commentText(tag.comment)
-          if (!expands.includes(reference)) expands.push(reference)
+          if (!preventExpands.includes(reference)) preventExpands.push(reference)
         }
         if (tagName === 'instance') {
           const instance = this.commentText(tag.comment)
@@ -939,7 +1037,9 @@ class Extractor {
       }
     }
 
-    if (expands.length) meta.expands = expands
+    if (expandTypes.length) meta.expandTypes = expandTypes
+    if (expand !== undefined) meta.expand = expand
+    if (preventExpands.length) meta.preventExpands = preventExpands
     if (invalidInstanceMap.size) meta.invalidInstanceTags = [...invalidInstanceMap.values()]
     if (invalidRenameMap.size) meta.invalidRenameTags = [...invalidRenameMap.values()]
     if (invalidModifierTags.size) meta.invalidModifierTags = [...invalidModifierTags].sort()

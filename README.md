@@ -115,9 +115,9 @@ The definitions and sources of the actions are in [`packages/actions`](packages/
 
 ## Catalog
 
-The catalog contains every declaration that is reachable from an entry point of a workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types.
+The catalog contains every declaration that is reachable from an entry point of a workspace package, together with its members. The entry points are the subpaths of `exports` in the package manifest, excluding wildcard subpaths, mapped from `outDir` to `rootDir` of the package `tsconfig.json`. Workspace packages are resolved to their sources, so that a module augmentation such as `declare module 'cordis'` contributes members to the augmented declaration. Members inherited by an interface from local interfaces or mapped utility types (such as `Pick`, `Omit` and `Record`) are expanded with their resolved types. These members represent the expanded base types, which the signature of the interface therefore omits: `interface Context extends Pick<Fiber, 'effect'>` contributes the member `Context#effect` and no line to the signature of `Context`.
 
-An event map is an interface passed as the type argument of the class `EventEmitter` of the package `cordis`, such as `Events` in `Pick<EventEmitter<Events>, 'on'>` or `Fiber.Events` in `new EventEmitter<Fiber.Events>(ctx)`. The type references in the workspace and in the declaration files of its dependencies are searched, so that the members added to `Events` by a module augmentation are events as well. Each method or property member of an event map is an event, which has `event: true`. These members represent the expanded base types, which the signature of the interface therefore omits: `interface Context extends Pick<Fiber, 'effect'>` contributes the member `Context#effect` and no line to the signature of `Context`.
+An event map is an interface passed as the type argument of the class `EventEmitter` of the package `cordis`, such as `Events` in `Pick<EventEmitter<Events>, 'on'>` or `Fiber.Events` in `new EventEmitter<Fiber.Events>(ctx)`. The type references in the workspace and in the declaration files of its dependencies are searched, so that the members added to `Events` by a module augmentation are events as well. Each method or property member of an event map is an event, which has `event: true`.
 
 The `api-catalog` field in the root `package.json` may override the workspace package globs:
 
@@ -155,7 +155,7 @@ The signature of an entry consists of its type parameters, parameters, return ty
 
 ### Documentation
 
-The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@dispatch` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden`, `@expand`, `@instance` and `@rename`. Text fields are Markdown with the comment margin removed.
+The documentation of entries is extracted only for the `build` command (the `docs` option of `extract()`); the catalogs of the other commands do not contain it. The `doc` field of an entry contains its JSDoc documentation: the summary and the `@remarks`, `@param`, `@returns`, `@see`, `@deprecated` (message), `@example` and `@dispatch` tags, together with the other block tags except `@experimental`, `@internal`, `@hidden`, `@expand`, `@expandType`, `@preventExpand`, `@instance` and `@rename`. Text fields are Markdown with the comment margin removed.
 
 An entry may also have the following fields, which are extracted only with the documentation:
 
@@ -165,7 +165,15 @@ An entry may also have the following fields, which are extracted only with the d
 - `doc.events`: the identifiers of the event maps of a class or interface, which are the type arguments of the `EventEmitter` types in its `extends` clauses, such as `cordis:Fiber.Events` for `Fiber` extending `Pick<EventEmitter<Fiber.Events>, 'on'>`.
 - `origin`: the identifier of the member that a member expanded from an `extends` clause (`inherited`) is expanded from, such as `@cordisjs/timer:TimerService#timeout` for `cordis:Context#timeout` expanded from `Pick<TimerService, 'timeout'>`.
 
-An `@expand <reference>` tag shows the declaration of a type alias or interface in the documentation of the entry, such as `@expand Settled` on `Fiber#settled`. The reference is an entry id or a path resolved against the containers of the entry from the innermost one, so `Settled` and `Fiber.Settled` both resolve to `Fiber.Settled`. The `doc.expands` field lists the types in source order, each with its `id` and its `code`: the source text of its declarations without their JSDoc comments and the `export` and `declare` modifiers.
+The expansion tags show a type alias or interface in the documentation of the entries that refer to it, following the tags of TypeDoc. Each expansion has a mode:
+
+- `code`: the declaration of the type in a code block;
+- `list`: the fields of an interface below the parameter of that type;
+- `section`: the interface and its members under headings of their own.
+
+An `@expandType <reference> [mode]` tag expands a type in the documentation of the entry, such as `@expandType Settled` on `Fiber#settled` and `@expandType EventEmitter.Options section` on the constructor of `EventEmitter`. The reference is an entry id or a path resolved against the containers of the entry from the innermost one, so `Settled` and `Fiber.Settled` both resolve to `Fiber.Settled`. Without a mode, an interface that a parameter of the entry refers to is expanded as a `list`, and another type as `code`. The `doc.expands` field lists the types in source order, each with its `id`, its `mode` and its `code`: the source text of its declarations without their JSDoc comments and the `export` and `declare` modifiers.
+
+An `@expand [mode]` tag on a type alias or interface expands the type in the documentation of every entry that refers to it, in the mode `list` for an interface and `code` for a type alias by default; the type has the expansion in its `doc.expand` field. A `@preventExpand <reference>` tag excludes the entry from the expansion of the type, which the `doc.preventExpands` field lists.
 
 An `@instance <name>` tag on a class or interface declares the conventional name of its instances, such as `@instance ctx` on `Context`, which the `doc.instance` field contains. Documentation names instance members after it, such as `ctx.use` for `Context#use`.
 
@@ -238,7 +246,7 @@ Checks run on non-inherited entries:
 - `invalid-tag-position`: modifier tags (`@experimental`, `@internal`, `@hidden`) must not carry trailing text; place summary prose before the tag.
 - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
 - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations (supporting dotted root paths such as `@param options.foo`) and must not repeat `public` or `protected` constructor parameter properties.
-- `invalid-expand-tag`: `@expand` tags must reference a type alias or interface.
+- `invalid-expand-tag`: `@expandType <reference> [mode]` must reference a type alias or interface, with a mode among `code`, `list` (an interface that a parameter refers to) and `section` (an interface); `@expand [mode]` must be placed on a type alias or interface; `@preventExpand <reference>` must reference a type with an `@expand` tag.
 - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
 - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
 - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration. `@deprecated` may combine with `@experimental` or `@internal`. Exempt: direct `@experimental` on underscore-prefixed members of `@experimental` containers, and `@deprecated` with a replacement message on members of `@deprecated` containers.

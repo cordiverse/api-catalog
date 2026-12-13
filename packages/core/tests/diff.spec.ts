@@ -1276,30 +1276,52 @@ describe('check', () => {
     ])
   })
 
-  it('reports @expand tags that do not reference a type alias or interface', () => {
+  it('reports invalid expansion tags', () => {
     const head = catalog({
       foo: {
         'index.ts': `
           /** A type. */
           export type Valid = 1
+          /** @expand list */
+          export type Alias = 1
+          /** Options. */
+          export interface Options {}
+          /** @expand */
+          export interface Expanded {}
           /** A value. */
           export const value = 1
           /** A fiber. */
           export class Fiber {
             /**
              * Expands.
-             * @expand Valid
-             * @expand Missing
-             * @expand value
+             * @expandType Valid
+             * @expandType Missing
+             * @expandType value
+             * @expandType Valid table
+             * @expandType Valid list
+             * @expandType Options list
+             * @preventExpand Expanded
+             * @preventExpand Options
              */
             run(): void {}
+            /**
+             * Expands in the old form.
+             * @expand Valid
+             */
+            stop(): void {}
           }
         `,
       },
     })
     expect(check(head).filter(issue => issue.rule === 'invalid-expand-tag').map(issue => issue.message)).toEqual([
-      'method foo:Fiber#run has @expand "Missing", which does not resolve to an entry.',
-      'method foo:Fiber#run has @expand "value", which is not a type alias or interface.',
+      'type foo:Alias has @expand "list", whose mode applies only to an interface.',
+      'method foo:Fiber#run has @expandType "Missing", which does not resolve to an entry.',
+      'method foo:Fiber#run has @expandType "value", which is not a type alias or interface.',
+      'method foo:Fiber#run has @expandType "Valid table", whose mode is not code, list or section.',
+      'method foo:Fiber#run has @expandType "Valid list", whose mode applies only to an interface.',
+      'method foo:Fiber#run has @expandType "Options list", whose mode list requires a parameter of that type.',
+      'method foo:Fiber#run has @preventExpand "Options", which names a type without an @expand tag.',
+      'method foo:Fiber#stop has @expand "Valid", which applies only to a type alias or interface; use @expandType <reference> to expand a type in the documentation of an entry.',
     ])
   })
 

@@ -9,7 +9,7 @@ function autolink(id: string) {
   return /^[^\s<>]+$/.test(id) ? `<api:${id}>` : undefined
 }
 
-const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'dispatch', 'instance', 'rename', 'expands', 'events', 'tags'] as const
+const DOC_KEYS = ['summary', 'remarks', 'params', 'returns', 'see', 'deprecated', 'examples', 'dispatch', 'instance', 'rename', 'expands', 'expand', 'preventExpands', 'events', 'tags'] as const
 
 /** Orders the fields of documentation as declared in {@link ApiDoc}; returns `undefined` without fields. */
 export function orderDoc(doc: ApiDoc): ApiDoc | undefined {
@@ -32,6 +32,9 @@ export interface DocLinkResolver {
 }
 
 type LinkNode = ts.JSDocLink | ts.JSDocLinkCode | ts.JSDocLinkPlain
+
+/** The tags that the extractor handles, which the documentation omits from its other tags. */
+const EXTRACTED_TAGS = new Set(['expand', 'expandType', 'preventExpand', 'instance', 'rename'])
 
 const DISPATCH_METHODS = new Set<string>(['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'])
 const MODIFIER_TAGS = new Set(['experimental', 'internal', 'hidden'])
@@ -207,8 +210,8 @@ export class DocExtractor {
       } else if (name === 'example') {
         const text = trimLines(stripMargin(source.slice(tag.tagName.end, stop)))
         if (text) examples.push(text)
-      } else if (name === 'expand' || name === 'instance' || name === 'rename') {
-        // The extractor resolves `@expand` tags, as their code is taken from the declarations,
+      } else if (EXTRACTED_TAGS.has(name)) {
+        // The extractor resolves the expansion tags, whose code is taken from the declarations,
         // and validates `@instance` and `@rename` tags.
       } else if (!MODIFIER_TAGS.has(name)) {
         const text = render(tag.tagName.end, stop)
