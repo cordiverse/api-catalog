@@ -316,7 +316,12 @@ export interface ApiEntry {
   package?: string
   /** Whether the declaring workspace package is marked `"private": true`. */
   private?: boolean
-  /** The path of the entry within the module, such as `Context#use`. */
+  /**
+   * The path of the entry within the module, such as `Context#use`. A member with a computed key
+   * is named by the key as written, such as `[Symbol.iterator]`, or by the static property of a
+   * class that holds the unique symbol of the key, such as `Context#[Context.services]` for
+   * `[symbols.services]` where `symbols.services` has the type `typeof Context.services`.
+   */
   path: string
   /** The name of the entry, which is the last segment of the path, such as `use`. */
   name: string

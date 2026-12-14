@@ -353,7 +353,7 @@ describe('doc', () => {
       }
     `
     const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
-    expect(result['foo:Context.services'].doc?.summary).toBe('The key of the registry ([`ctx[Context.services]`](api:foo:Context#[symbols.services])).')
+    expect(result['foo:Context.services'].doc?.summary).toBe('The key of the registry ([`ctx[Context.services]`](api:foo:Context#[Context.services])).')
     expect(result['foo:Context.other'].doc?.summary).toBe('Unknown keys are kept as code: `ctx[Context.missing]`, `app[Context.services]`.')
   })
 

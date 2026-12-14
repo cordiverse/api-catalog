@@ -1501,7 +1501,24 @@ class Extractor {
     if (!name || ts.isPrivateIdentifier(name)) return
     if (ts.isIdentifier(name) || ts.isNumericLiteral(name)) return name.text
     if (ts.isStringLiteralLike(name)) return formatPropertyName(name.text)
-    if (ts.isComputedPropertyName(name)) return `[${this.normalize(name.expression.getText())}]`
+    if (ts.isComputedPropertyName(name)) return `[${this.symbolKeyName(name.expression) ?? this.normalize(name.expression.getText())}]`
+  }
+
+  /**
+   * The name of the static property of a class that holds the unique symbol of a computed key,
+   * such as `Context.services` for `[symbols.services]` where `symbols.services` has the type
+   * `typeof Context.services`; `undefined` for other keys, such as `Symbol.iterator`.
+   */
+  private symbolKeyName(expr: ts.Expression) {
+    const { ts } = this
+    const type = this.checker.getTypeAtLocation(expr)
+    if (!(type.flags & ts.TypeFlags.UniqueESSymbol)) return
+    const decl = type.symbol?.valueDeclaration
+    if (!decl || !ts.isPropertyDeclaration(decl) || !ts.isIdentifier(decl.name) || !this.hasModifier(decl, ts.ModifierFlags.Static)) return
+    if (this.hasModifier(decl, ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) return
+    const owner = decl.parent
+    if (!ts.isClassDeclaration(owner) || !owner.name) return
+    return `${owner.name.text}.${decl.name.text}`
   }
 
   private getRawMemberName(member: ts.ClassElement | ts.TypeElement): string | undefined {
