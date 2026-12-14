@@ -1263,6 +1263,13 @@ describe('check', () => {
               void [this.priv, regular]
             }
           }
+
+          /** Hidden parameters. */
+          export function hide(
+            /** @hidden */ a: string,
+            b: string,
+            /** @hidden */ c?: string,
+          ): void { void [a, b, c] }
         `,
       },
     })
@@ -1273,6 +1280,7 @@ describe('check', () => {
       ['foo:badParam', 'function foo:badParam documents unknown parameter "missing.nested" in @param.'],
       ['foo:badParam', 'function foo:badParam documents unknown parameter "renamed" in @param.'],
       ['foo:badVar', 'variable foo:badVar has @param "ghost" on a non-callable declaration.'],
+      ['foo:hide', 'function foo:hide hides parameter "a", which a parameter that is not hidden follows; only trailing parameters can be hidden.'],
     ])
   })
 

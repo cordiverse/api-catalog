@@ -682,6 +682,34 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': source } }))['foo:Fiber#id'].hidden).toBeUndefined()
   })
 
+  it('records the trailing parameters tagged @hidden in their own JSDoc', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export class A {
+            /** Use it. */
+            use(component: string): void
+            use(
+              component: string,
+              config: any,
+              /**
+               * Options.
+               * @experimental
+               * @hidden
+               */
+              options: object | undefined,
+            ): void
+            use() {}
+            /** Run it. */
+            run(task: string, /** @hidden */ options?: object) {}
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:A#use'].overloads?.map(overload => overload.hiddenParams)).toEqual([undefined, ['options']])
+    expect(result['foo:A#run'].hiddenParams).toEqual(['options'])
+  })
+
   it('marks overloads tagged @hidden, and hides an entry whose overloads are all tagged', () => {
     const source = `
       /** A fiber. */

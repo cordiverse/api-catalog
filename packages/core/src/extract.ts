@@ -210,7 +210,11 @@ class Extractor {
           return { ...member, ...(doc ? { doc } : {}) }
         })
       }
-      if (!source.overloads) continue
+      if (!source.overloads) {
+        const hiddenParams = this.trailingHiddenParams(source.decls)
+        if (hiddenParams) entry.hiddenParams = hiddenParams
+        continue
+      }
       entry.overloads = source.overloads.map(({ signature, decls }): ApiOverload => {
         let doc = docs.extractOwn(decls, entry.module)
         const expands = doc && this.overloadExpands(entry, decls)
@@ -218,7 +222,14 @@ class Extractor {
         const tagged = !entry.hidden && hidden(decls)
         const relative = this.relativize(signature)
         const deprecated = !!entry.deprecatedOverloads?.includes(relative)
-        return { signature: relative, ...(doc ? { doc } : {}), ...(deprecated ? { deprecated } : {}), ...(tagged ? { hidden: tagged } : {}) }
+        const hiddenParams = this.trailingHiddenParams(decls)
+        return {
+          signature: relative,
+          ...(doc ? { doc } : {}),
+          ...(deprecated ? { deprecated } : {}),
+          ...(tagged ? { hidden: tagged } : {}),
+          ...(hiddenParams ? { hiddenParams } : {}),
+        }
       })
     }
     for (const [id, items] of expanded) {
@@ -416,6 +427,32 @@ class Extractor {
 
   private getOwnJsDocTags(decl: ts.Node): readonly ts.JSDocTag[] {
     return this.getJsDocBlocks(decl).flatMap(doc => doc.tags ?? [])
+  }
+
+  /**
+   * The parameters of a signature declaration tagged `@hidden` in their own JSDoc, in order,
+   * except `this` and constructor parameter properties, whose JSDoc documents the property.
+   * Each is `{ name, trailing }`, where `trailing` tells whether only hidden parameters follow it.
+   */
+  private hiddenParams(decl: ts.Node) {
+    const { ts } = this
+    if (!ts.isFunctionLike(decl)) return []
+    const params = decl.parameters.filter(param => !(ts.isIdentifier(param.name) && param.name.text === 'this'))
+    const hidden = params.map(param => {
+      if (ts.isConstructorDeclaration(decl) && ts.isParameterPropertyDeclaration(param, decl)) return false
+      const blocks = (param as { jsDoc?: ts.JSDoc[] }).jsDoc ?? []
+      return blocks.some(block => block.tags?.some(tag => tag.tagName.text === 'hidden'))
+    })
+    return params.flatMap((param, index) => hidden[index]
+      ? [{ name: param.name.getText(), trailing: hidden.slice(index).every(Boolean) }]
+      : [])
+  }
+
+  /** The trailing hidden parameters of the first signature declaration (see {@link hiddenParams}), if any. */
+  private trailingHiddenParams(decls: readonly ts.Node[]) {
+    const decl = decls.find(decl => this.ts.isFunctionLike(decl))
+    const names = decl ? this.hiddenParams(decl).filter(param => param.trailing).map(param => param.name) : []
+    return names.length ? names : undefined
   }
 
   private getStabilityTag(decls: ts.Node[]): Exclude<Stability, 'stable'> | undefined {
@@ -975,6 +1012,9 @@ class Extractor {
     for (const decl of decls) {
       if (ts.isFunctionLike(decl) || ts.isCallSignatureDeclaration(decl) || ts.isConstructSignatureDeclaration(decl)) {
         isCallable = true
+        for (const { name, trailing } of this.hiddenParams(decl)) {
+          if (!trailing) invalidParamMap.set(`hidden-not-trailing\0${name}`, { name, reason: 'hidden-not-trailing' })
+        }
         for (const param of decl.parameters) {
           if (ts.isIdentifier(param.name) && param.name.text === 'this') continue
           this.collectBindingNames(param.name, validParamNames)

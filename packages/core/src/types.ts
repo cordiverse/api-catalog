@@ -43,7 +43,11 @@ export interface InvalidParamTag {
   /** The parameter name written in `@param`. */
   name: string
   /** Why the `@param` tag is invalid. */
-  reason: 'unknown' | 'non-callable' | 'param-property'
+  /**
+   * Why the tag is invalid; for `hidden-not-trailing`, the tag is the `@hidden` tag of a
+   * parameter followed by a parameter that is not hidden.
+   */
+  reason: 'unknown' | 'non-callable' | 'param-property' | 'hidden-not-trailing'
 }
 
 /**
@@ -288,6 +292,11 @@ export interface ApiOverload {
    * The documentation of a hidden overload still applies to the overloads that share it.
    */
   hidden?: boolean
+  /**
+   * The parameters tagged `@hidden` in their own JSDoc, which the documentation omits; only the
+   * trailing ones are recorded. Extracted only with the `docs` option of {@link extract}.
+   */
+  hiddenParams?: string[]
 }
 
 /** A non-internal member of an enum entry. */
@@ -373,6 +382,12 @@ export interface ApiEntry {
    * option of {@link extract}.
    */
   overloads?: ApiOverload[]
+  /**
+   * The trailing parameters of the signature of an entry without {@link overloads} tagged
+   * `@hidden` in their own JSDoc, which the documentation omits (see {@link ApiOverload.hiddenParams}).
+   * Extracted only with the `docs` option of {@link extract}; {@link diff} ignores it.
+   */
+  hiddenParams?: string[]
   /**
    * The names in {@link signature} that refer to non-internal entries or enum members, mapped to
    * their identifiers, such as `{ "Settled": "cordis:Fiber.Settled" }`. A dotted name, such as
@@ -511,7 +526,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line' | 'endLine'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'typeDefaults' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'typeDefaults' | 'overloads' | 'hiddenParams' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

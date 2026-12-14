@@ -97,6 +97,8 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
         ? `${entry.kind} ${entry.id} has @param "${item.name}" on a non-callable declaration.`
         : item.reason === 'param-property'
           ? `${entry.kind} ${entry.id} repeats parameter property "${item.name}" in constructor @param; document it on the parameter property instead.`
+          : item.reason === 'hidden-not-trailing'
+            ? `${entry.kind} ${entry.id} hides parameter "${item.name}", which a parameter that is not hidden follows; only trailing parameters can be hidden.`
           : `${entry.kind} ${entry.id} documents unknown parameter "${item.name}" in @param.`
       add('invalid-param-tag', msg, `${item.reason}:${item.name}`)
     }
@@ -291,7 +293,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
  * - `invalid-tag-position`: `@experimental`, `@internal` and `@hidden` modifier tags must not carry trailing text.
  * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.
- * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties.
+ * - `invalid-param-tag`: `@param` tags must refer to existing parameters on callable declarations and must not repeat `public`/`protected` constructor parameter properties; a parameter tagged `@hidden` in its own JSDoc must be followed only by hidden parameters.
  * - `redundant-stability-tag`: stability tags (`@experimental`, `@deprecated`, `@internal`) must not be duplicated or redundantly repeated from a container, and `@experimental` must not be shadowed by `@internal` on the same declaration; `@deprecated` may combine with `@experimental` or `@internal`.
  * - `invalid-expand-tag`: `@expandType <reference> [mode]` must reference a type alias or interface with a valid mode (`list` and `section` for interfaces, `list` for the type of a parameter); `@expand [mode]` must be placed on a type alias or interface; `@preventExpand <reference>` must reference a type with an `@expand` tag.
  * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
