@@ -335,6 +335,28 @@ describe('doc', () => {
     expect(result['foo:Fiber'].doc).toEqual({ summary: 'A fiber.' })
   })
 
+  it('resolves links to members keyed by the symbols of static properties', () => {
+    const source = `
+      const symbols = { services: Symbol('services') as typeof Context.services }
+      /** A registry. */
+      export class Registry {}
+      export interface Context {
+        /** The registry. */
+        [symbols.services]: Registry
+      }
+      /** @instance ctx */
+      export class Context {
+        /** The key of the registry ({@linkcode ctx[Context.services]}). */
+        static readonly services: unique symbol = symbols.services
+        /** Unknown keys are kept as code: {@link ctx[Context.missing]}, {@link app[Context.services]}. */
+        static readonly other = 1
+      }
+    `
+    const result = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(result['foo:Context.services'].doc?.summary).toBe('The key of the registry ([`ctx[Context.services]`](api:foo:Context#[symbols.services])).')
+    expect(result['foo:Context.other'].doc?.summary).toBe('Unknown keys are kept as code: `ctx[Context.missing]`, `app[Context.services]`.')
+  })
+
   it('shows the declarations of the types referenced by @expandType', () => {
     const source = `
       /** A fiber. */

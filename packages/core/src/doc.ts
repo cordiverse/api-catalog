@@ -29,6 +29,12 @@ export interface DocLinkResolver {
   resolveSymbol(symbol: ts.Symbol): string | undefined
   /** Whether a non-internal entry or enum member (see {@link resolveSymbol}) with the identifier exists. */
   hasEntry(id: string): boolean
+  /**
+   * The identifier of the non-internal member keyed by the unique symbol that the entry `key`
+   * holds, on the instances named `instance` by `@instance`, such as `cordis:Context#[symbols.services]`
+   * for the instance `ctx` and the key `cordis:Context.services`.
+   */
+  resolveKeyedMember?(instance: string, key: string): string | undefined
 }
 
 type LinkNode = ts.JSDocLink | ts.JSDocLinkCode | ts.JSDocLinkPlain
@@ -42,6 +48,7 @@ const LINK_RE = /^\{@(link|linkcode|linkplain)\s+([^\s|}]+)\s*(?:\|\s*)?([\s\S]*
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\/\S+/i
 const FENCE_RE = /^\s*(`{3,}|~{3,})/
 const PATH_RE = /^[\w$]+(?:[.#][\w$]+)*$/
+const KEYED_RE = /^([\w$]+)\[([\w$]+(?:\.[\w$]+)*)\]$/
 
 /** Returns `name` as a property name of an entry path, quoted with JSON when it is not an identifier. */
 export function formatPropertyName(name: string): string {
@@ -288,6 +295,13 @@ export class DocExtractor {
     if (URL_RE.test(target)) return label ? `[${label}](${target})` : `<${target}>`
     const text = label || target
     const display = kind === 'linkplain' || (kind === 'link' && label) ? text : code(text)
+    // A keyed member is written as accessed, such as `ctx[Context.services]`, and keeps this text.
+    const keyed = target.match(KEYED_RE)
+    if (keyed) {
+      const key = this.resolvePath(keyed[2], module)
+      const id = key && this.resolver.resolveKeyedMember?.(keyed[1], key)
+      return id ? `[${display}](api:${id})` : display
+    }
     const id = link.name ? this.resolveReference(link.name, target, module) : this.resolvePath(target, module)
     if (!id) return display
     // The label of a link without one is left to the documentation, which names the entry.

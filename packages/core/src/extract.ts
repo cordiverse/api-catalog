@@ -182,6 +182,7 @@ class Extractor {
     const docs = new DocExtractor(this.ts, this.checker, {
       resolveSymbol: symbol => this.resolveEntryId(symbol),
       hasEntry: id => (this.entries.has(id) && this.entries.get(id)!.stability !== 'internal') || memberIds.has(id),
+      resolveKeyedMember: (instance, key) => this.resolveKeyedMember(instance, key),
     })
     for (const [id, symbol] of this.origins) {
       const origin = this.resolveEntryId(symbol)
@@ -503,6 +504,29 @@ class Extractor {
       }
     }
     return { references, typeDefaults }
+  }
+
+  /**
+   * The non-internal member keyed by a unique symbol on the instances of a class or interface,
+   * such as `cordis:Context#[symbols.services]` for `ctx[Context.services]`, where `ctx` is the
+   * instance name declared by `@instance` and the static `Context.services` holds the symbol.
+   * The symbol of the key is the type of its initializer, or else its declared type.
+   */
+  private resolveKeyedMember(instance: string, key: string) {
+    const { ts } = this
+    const owner = [...this.entries.values()].find(entry => entry.jsdoc?.instance === instance)
+    const ownerDecl = owner && this.entryMeta.get(owner.id)?.decls.find(decl => ts.isClassDeclaration(decl) || ts.isInterfaceDeclaration(decl))
+    const keyDecl = this.entryMeta.get(key)?.decls[0]
+    if (!ownerDecl?.name || !keyDecl) return
+    const initializer = (ts.isPropertyDeclaration(keyDecl) || ts.isVariableDeclaration(keyDecl)) ? keyDecl.initializer : undefined
+    const keyType = this.checker.getTypeAtLocation(initializer ?? keyDecl)
+    if (!(keyType.flags & ts.TypeFlags.UniqueESSymbol)) return
+    const ownerSymbol = this.checker.getSymbolAtLocation(ownerDecl.name)
+    if (!ownerSymbol) return
+    const name = (keyType as ts.UniqueESSymbolType).escapedName
+    const property = this.checker.getPropertiesOfType(this.checker.getDeclaredTypeOfSymbol(ownerSymbol)).find(item => item.escapedName === name)
+    const id = property && this.resolveEntryId(property)
+    return id && this.entries.get(id)?.stability !== 'internal' ? id : undefined
   }
 
   /**
