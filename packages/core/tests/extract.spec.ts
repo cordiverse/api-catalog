@@ -57,6 +57,24 @@ describe('extract', () => {
     expect(status('foo:C#internal')).toEqual(['internal', true])
   })
 
+  it('prints the unique symbols that declarations declare themselves as unique symbol', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export const key: unique symbol = Symbol('key')
+          export class A {
+            static readonly key: unique symbol = Symbol('key')
+            static readonly alias: typeof A.key = A.key
+          }
+        `,
+      },
+    }))
+    expect(result['foo:key'].signature).toBe('const key: unique symbol')
+    expect(result['foo:A.key'].signature).toBe('readonly key: unique symbol')
+    // A reference to the symbol of another declaration keeps its type.
+    expect(result['foo:A.alias'].signature).toBe('readonly alias: typeof key')
+  })
+
   it('includes protected members and excludes private members', () => {
     const result = entries(catalog({
       foo: {

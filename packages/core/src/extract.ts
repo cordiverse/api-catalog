@@ -840,11 +840,19 @@ class Extractor {
       const flags = decl.parent.flags
       const keyword = flags & this.ts.NodeFlags.Const ? 'const' : flags & this.ts.NodeFlags.Let ? 'let' : 'var'
       const type = this.checker.getTypeAtLocation(decl.name)
-      return `${keyword} ${decl.name.getText()}: ${this.formatVariableType(type, sourceFile)}`
+      return `${keyword} ${decl.name.getText()}: ${this.ownSymbolType(type, decl) ?? this.formatVariableType(type, sourceFile)}`
     } else if (this.ts.isExportAssignment(decl)) {
       const type = this.checker.getTypeAtLocation(decl.expression)
       return `declare const _default: ${this.formatVariableType(type, sourceFile)}\nexport default _default`
     }
+  }
+
+  /**
+   * `unique symbol` for the unique symbol type that a declaration declares itself, which the
+   * checker prints as `typeof <name>`, such as `static readonly services: unique symbol`.
+   */
+  private ownSymbolType(type: ts.Type, decl: ts.Declaration) {
+    if (type.flags & this.ts.TypeFlags.UniqueESSymbol && type.symbol?.valueDeclaration === decl) return 'unique symbol'
   }
 
   private formatVariableType(type: ts.Type, sourceFile: ts.SourceFile): string {
@@ -1741,7 +1749,7 @@ class Extractor {
         ? this.checker.getTypeOfSymbolAtLocation(symbol, decl)
         : this.checker.getTypeAtLocation(decl)
       const optional = sameKind.some(decl => (decl as ts.PropertyDeclaration).questionToken) ? '?' : ''
-      signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.checker.typeToString(type, undefined, this.formatFlags)}`
+      signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.ownSymbolType(type, decl) ?? this.checker.typeToString(type, undefined, this.formatFlags)}`
     }
     const status = this.getStatus(publicDecls, inherited, memberOverloads)
     const { stability } = status
