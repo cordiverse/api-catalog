@@ -377,6 +377,14 @@ export interface ApiEntry {
    */
   references?: Record<string, string>
   /**
+   * The defaults of the type parameters of the generic types named in {@link signature} with
+   * type arguments, by name as written, with `null` for a parameter without a default, such as
+   * `{ "Fiber": ["any"], "AsyncGenerator": ["unknown", "any", "any"] }`. Only types with a
+   * default are recorded. Extracted only with the `docs` option of {@link extract};
+   * {@link diff} ignores it.
+   */
+  typeDefaults?: Record<string, (string | null)[]>
+  /**
    * The non-internal members of an enum, in declaration order. Extracted only with the `docs`
    * option of {@link extract}; {@link diff} ignores it, as the signature contains the members.
    */
@@ -498,7 +506,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line' | 'endLine'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'typeDefaults' | 'overloads' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

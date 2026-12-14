@@ -199,8 +199,9 @@ class Extractor {
       if (entry.jsdoc?.rename) entry.doc = orderDoc({ ...entry.doc, rename: entry.jsdoc.rename })
       const hidden = (decls: readonly ts.Node[]) => decls.some(decl => this.hasTag(decl, 'hidden'))
       if (source.overloads ? source.overloads.every(overload => hidden(overload.decls)) : hidden(source.decls)) entry.hidden = true
-      const references = this.resolveReferences(entry, source.decls[0])
+      const { references, typeDefaults } = this.resolveReferences(entry, source.decls[0])
       if (Object.keys(references).length) entry.references = references
+      if (Object.keys(typeDefaults).length) entry.typeDefaults = typeDefaults
       const members = this.enumMembers.get(id)
       if (members) {
         entry.members = members.map(({ decl, member }) => {
@@ -422,7 +423,9 @@ class Extractor {
   }
 
   /**
-   * Resolves the names in the signature of an entry (see {@link ApiEntry.references}). A name is
+   * Resolves the names in the signature of an entry (see {@link ApiEntry.references}), and the
+   * defaults of the type parameters of the generic types that it names (see
+   * {@link ApiEntry.typeDefaults}). A name is
    * a chain of identifiers joined by `.`, outside string literals, which is not the right side of
    * another name, nor a member or parameter name: a name followed by `:` or `?:` that starts the
    * signature or follows `{`, `;`, `,`, `(`, `readonly` or `...`. A name resolves to:
@@ -449,7 +452,7 @@ class Extractor {
         if (target && target.stability !== 'internal') return id
       }
     }
-    const bySymbol = (parts: string[]) => {
+    const symbolOf = (parts: string[]) => {
       let symbol = scope.get(parts[0])
       for (const part of parts.slice(1)) {
         if (!symbol) return
@@ -458,8 +461,13 @@ class Extractor {
         symbol = resolved.exports?.get(part as ts.__String)
           ?? (resolved.flags & ts.SymbolFlags.Enum ? undefined : this.checker.getExportsOfModule(resolved).find(item => item.name === part))
       }
+      return symbol
+    }
+    const bySymbol = (parts: string[]) => {
+      const symbol = symbolOf(parts)
       return symbol && this.resolveEntryId(symbol)
     }
+    const typeDefaults: Record<string, (string | null)[]> = {}
     // The tokens after which a name followed by `:` is a member or parameter name.
     const prefixes = new Set([
       ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.SemicolonToken, ts.SyntaxKind.CommaToken,
@@ -478,6 +486,12 @@ class Extractor {
         index += 2
       }
       const next = tokens[index + 1]?.kind
+      const generic = parts.join('.')
+      if (next === ts.SyntaxKind.LessThanToken && !(generic in typeDefaults)) {
+        const symbol = symbolOf(parts)
+        const defaults = symbol && this.typeParameterDefaults(this.resolveAlias(this.checker.getExportSymbolOfSymbol(symbol)))
+        if (defaults) typeDefaults[generic] = defaults
+      }
       const labeled = next === ts.SyntaxKind.ColonToken || (next === ts.SyntaxKind.QuestionToken && tokens[index + 2]?.kind === ts.SyntaxKind.ColonToken)
       const previous = tokens[index - parts.length * 2 + 1]?.kind
       if (labeled && (previous === undefined || prefixes.has(previous))) continue
@@ -488,7 +502,20 @@ class Extractor {
         if (id) references[name] = id
       }
     }
-    return references
+    return { references, typeDefaults }
+  }
+
+  /**
+   * The defaults of the type parameters of a generic type, as written, with `null` for a
+   * parameter without one; `undefined` when no parameter has a default.
+   */
+  private typeParameterDefaults(symbol: ts.Symbol) {
+    const { ts } = this
+    for (const decl of symbol.declarations ?? []) {
+      if (!ts.isClassDeclaration(decl) && !ts.isInterfaceDeclaration(decl) && !ts.isTypeAliasDeclaration(decl)) continue
+      const defaults = decl.typeParameters?.map(param => param.default ? this.normalize(param.default.getText()) : null)
+      if (defaults?.some(value => value !== null)) return defaults
+    }
   }
 
   /** Whether a symbol is the class `EventEmitter` exported by the package `cordis`. */

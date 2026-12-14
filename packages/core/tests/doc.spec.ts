@@ -482,6 +482,26 @@ describe('doc', () => {
     expect(entries(catalog({ foo: { 'index.ts': 'export class A { b!: A }' } }))['foo:A#b'].references).toBeUndefined()
   })
 
+  it('records the defaults of the type parameters of the generic types in signatures', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface Box<T = any, U = unknown> { value: T; extra: U }
+          export interface Pair<A, B> { a: A; b: B }
+          export class A {
+            box!: Box<string, unknown>
+            pair!: Pair<any, unknown>
+            gen!: AsyncGenerator<number, void, unknown>
+          }
+        `,
+      },
+    }, { docs: true }))
+    expect(result['foo:A#box'].typeDefaults).toEqual({ Box: ['any', 'unknown'] })
+    // Types without defaults are not recorded.
+    expect(result['foo:A#pair'].typeDefaults).toBeUndefined()
+    expect(result['foo:A#gen'].typeDefaults?.AsyncGenerator).toHaveLength(3)
+  })
+
   it('resolves links to the members of non-internal enums', () => {
     const result = entries(catalog({
       foo: {

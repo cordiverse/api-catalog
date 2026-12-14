@@ -339,7 +339,7 @@ export class DocExtractor {
 
 const DOCS_ENTRY_KEYS = [
   'id', 'module', 'package', 'path', 'name', 'kind', 'file', 'line', 'endLine',
-  'stability', 'tag', 'deprecated', 'hidden', 'event', 'augmented', 'origin', 'signature', 'references', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
+  'stability', 'tag', 'deprecated', 'hidden', 'event', 'augmented', 'origin', 'signature', 'references', 'typeDefaults', 'overloads', 'members', 'inherited', 'defaultOnly', 'doc',
 ] as const satisfies readonly (keyof DocsEntry)[]
 
 /** Options of {@link createDocsCatalog}. */
