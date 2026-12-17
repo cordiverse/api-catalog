@@ -1284,6 +1284,70 @@ describe('check', () => {
     ])
   })
 
+  it('reports hidden entries that are neither experimental nor deprecated', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** A service. */
+          export class Svc {
+            /** @hidden */
+            constructor() {}
+            /**
+             * Experimental.
+             * @experimental
+             * @hidden
+             */
+            exp() {}
+            /**
+             * Deprecated.
+             * @deprecated
+             * @hidden
+             */
+            dep() {}
+            /** @hidden */
+            [Symbol.iterator]() { return [][Symbol.iterator]() }
+            /** Partially hidden. */
+            run(a: string): void
+            /** @hidden */
+            run(a: number): void
+            run(a: unknown) { void a }
+            /** @hidden */
+            all(a: string): void
+            /** @hidden */
+            all(a: number): void
+            all(a: unknown) { void a }
+          }
+
+          /**
+           * Experimental container.
+           * @experimental
+           */
+          export namespace Exp {
+            /** @hidden */
+            export const value = 1
+          }
+
+          /** An enum. */
+          export enum Kind {
+            A,
+            /** @hidden */
+            B,
+            /**
+             * @experimental
+             * @hidden
+             */
+            C,
+          }
+        `,
+      },
+    })
+    expect(check(head).filter(issue => issue.rule === 'hidden-stable').map(issue => issue.id).sort()).toEqual([
+      'foo:Kind',
+      'foo:Svc#all',
+      'foo:Svc#constructor',
+    ])
+  })
+
   it('reports invalid expansion tags', () => {
     const head = catalog({
       foo: {

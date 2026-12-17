@@ -18,6 +18,7 @@ export type SuppressibleCheckRule =
   | 'invalid-expand-tag'
   | 'invalid-instance-tag'
   | 'invalid-rename-tag'
+  | 'hidden-stable'
 
 /** The rule violated by a {@link CheckIssue}. */
 export type CheckRule =
@@ -60,6 +61,7 @@ const SUPPRESSIBLE_RULES = new Set<string>([
   'invalid-expand-tag',
   'invalid-instance-tag',
   'invalid-rename-tag',
+  'hidden-stable',
 ] satisfies SuppressibleCheckRule[])
 
 interface RawIssue extends CheckIssue {
@@ -136,6 +138,12 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
         ? `${entry.kind} ${entry.id} has @rename "${item.name}", which is not a chain of identifiers joined by ".".`
         : `${entry.kind} ${entry.id} has @rename "${item.name}", which conflicts with another @rename tag.`
       add('invalid-rename-tag', msg, `${item.reason}:${item.name}`)
+    }
+    if (jsdoc.hidden && entry.stability === 'stable' && !entry.deprecated) {
+      add('hidden-stable', `${entry.kind} ${entry.id} is tagged @hidden but is neither experimental nor deprecated; tag it with @experimental, @deprecated or @internal, or remove @hidden.`)
+    }
+    for (const member of jsdoc.hiddenStableMembers ?? []) {
+      add('hidden-stable', `enum member ${entry.id}.${member} is tagged @hidden but is neither experimental nor deprecated; tag it with @experimental, @deprecated or @internal, or remove @hidden.`, member)
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventDispatch) {
@@ -298,6 +306,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `invalid-expand-tag`: `@expandType <reference> [mode]` must reference a type alias or interface with a valid mode (`list` and `section` for interfaces, `list` for the type of a parameter); `@expand [mode]` must be placed on a type alias or interface; `@preventExpand <reference>` must reference a type with an `@expand` tag.
  * - `invalid-instance-tag`: `@instance` tags must name an identifier on a class or interface, and the tags of an entry must not name different identifiers.
  * - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
+ * - `hidden-stable`: entries and enum members tagged `@hidden` must be experimental or deprecated; an overloaded callable is checked only when all of its overloads are tagged, and symbol-keyed members are exempt.
  * - `invalid-event-dispatch`: events (see {@link ApiEntry.event}) must carry a valid `@dispatch`; `cascade` dispatches exactly the events whose last parameter is `next`.
  * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.

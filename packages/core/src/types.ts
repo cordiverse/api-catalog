@@ -148,6 +148,13 @@ export interface JsDocMeta {
   rename?: string
   /** Invalid `@rename` tags (see {@link InvalidRenameTag}). */
   invalidRenameTags?: InvalidRenameTag[]
+  /**
+   * Whether the entry is tagged `@hidden`; an overloaded callable is hidden when all of its
+   * overloads are tagged. It is not recorded for symbol-keyed members, which implement protocols.
+   */
+  hidden?: boolean
+  /** The names of the members of an enum that are tagged `@hidden` while stable and not deprecated. */
+  hiddenStableMembers?: string[]
 }
 
 /** A `@param` tag of an entry's documentation. */

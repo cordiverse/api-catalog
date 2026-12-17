@@ -1038,15 +1038,23 @@ class Extractor {
       name: string
       required: boolean
       privateRequired?: boolean
+      /** Whether the entry is a member with a symbol key, whose `@hidden` tag is not recorded. */
+      symbolKeyed?: boolean
       /** The stability and deprecation of the container whose tags the entry inherits. */
       container?: Inherited
     },
   ): JsDocMeta | undefined {
     const { ts } = this
-    const { kind, name, required, privateRequired = false, container } = options
+    const { kind, name, required, privateRequired = false, symbolKeyed = false, container } = options
     const meta: JsDocMeta = {}
     if (required) meta.required = true
     if (privateRequired) meta.privateRequired = true
+    // An overloaded callable is hidden when all of its overloads are tagged, as in the documentation.
+    const callables = decls.filter(decl => ts.isFunctionLike(decl))
+    const hidden = callables.length > 1
+      ? callables.every(decl => this.hasTag(decl, 'hidden'))
+      : decls.some(decl => this.hasTag(decl, 'hidden'))
+    if (hidden && !symbolKeyed) meta.hidden = true
 
     if (required) {
       meta.documented = decls.length > 0 && this.declHasValidDoc(decls[0])
@@ -1239,6 +1247,14 @@ class Extractor {
   private isProtocolMember(decl: Declaration, name: string): boolean {
     if (this.hasModifier(decl, this.ts.ModifierFlags.Ambient)) return true
     return PROTOCOL_SYMBOL_RE.test(name)
+  }
+
+  /** Whether a member declaration has a computed name of a symbol type, such as `[Symbol.iterator]`. */
+  private hasSymbolKey(decl: Declaration): boolean {
+    const { ts } = this
+    const name = (decl as ts.NamedDeclaration).name
+    if (!name || !ts.isComputedPropertyName(name)) return false
+    return !!(this.checker.getTypeAtLocation(name.expression).flags & ts.TypeFlags.ESSymbolLike)
   }
 
   /** Whether the JSDoc of a declaration, or of the statement declaring it, has a tag. */
@@ -1555,12 +1571,14 @@ class Extractor {
       : kind === 'function'
         ? (overloads.length ? overloads : functions)
         : [primary]
-    const jsdoc = this.extractJsDocMeta(docDecls, {
+    let jsdoc = this.extractJsDocMeta(docDecls, {
       kind,
       name,
       required: docRequired,
       container: fromContainer ? inherited : undefined,
     })
+    const hiddenStableMembers = kind === 'enum' ? this.hiddenStableMembers(primary as ts.EnumDeclaration, this.toInherited(status)) : []
+    if (hiddenStableMembers.length) jsdoc = { ...jsdoc, hiddenStableMembers }
     const mutableArrayParams = this.findMutableArrayParams(decls, functions)
     const entry = this.add({
       module,
@@ -1663,20 +1681,32 @@ class Extractor {
   }
 
   private collectEnumMembers(entry: ApiEntry, decl: ts.EnumDeclaration, inherited: Inherited) {
-    const { ts } = this
     const members: { decl: ts.EnumMember; member: Omit<ApiEnumMember, 'doc'> }[] = []
     for (const member of decl.members) {
       const { stability, deprecated } = this.getStatus([member], inherited)
       if (stability === 'internal') continue
-      const name = ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) || ts.isNumericLiteral(member.name)
-        ? member.name.text
-        : this.print(member.name)
+      const name = this.enumMemberName(member)
       const value = member.initializer && this.print(member.initializer)
       const hidden = this.hasTag(member, 'hidden')
       if (entry.stability !== 'internal') this.enumMemberIds.set(member, `${entry.id}.${name}`)
       members.push({ decl: member, member: { name, ...(value ? { value } : {}), stability, ...(deprecated ? { deprecated } : {}), ...(hidden ? { hidden } : {}) } })
     }
     this.enumMembers.set(entry.id, members)
+  }
+
+  private enumMemberName(member: ts.EnumMember) {
+    const { ts } = this
+    return ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) || ts.isNumericLiteral(member.name)
+      ? member.name.text
+      : this.print(member.name)
+  }
+
+  /** The names of the members of an enum that are tagged `@hidden` while stable and not deprecated. */
+  private hiddenStableMembers(decl: ts.EnumDeclaration, inherited: Inherited) {
+    return decl.members.filter((member) => {
+      const { stability, deprecated } = this.getStatus([member], inherited)
+      return stability === 'stable' && !deprecated && this.hasTag(member, 'hidden')
+    }).map(member => this.enumMemberName(member))
   }
 
   private visitMembers(
@@ -1868,6 +1898,7 @@ class Extractor {
       name,
       required: docRequired,
       privateRequired,
+      symbolKeyed: publicDecls.every(decl => this.hasSymbolKey(decl)),
       container: inherited,
     })
     const mutableArrayParams = (kind === 'method' || kind === 'constructor' || kind === 'signature')
