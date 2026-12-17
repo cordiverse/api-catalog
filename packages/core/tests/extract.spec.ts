@@ -75,6 +75,29 @@ describe('extract', () => {
     expect(result['foo:A.alias'].signature).toBe('readonly alias: typeof key')
   })
 
+  it('sorts the constituents of unions by their text, followed by null and undefined', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface B {}
+          export interface A {}
+          export const value: { x: string | B | A } = { x: '' }
+          export interface Config {
+            item?: undefined | string | null | B | A
+          }
+          export class C {
+            item: Promise<B | A> | 'b' | 'a' = 'a'
+            method(x: number | string): B | A | void {}
+          }
+        `,
+      },
+    }))
+    expect(result['foo:value'].signature).toBe('const value: {\n  x: A | B | string;\n}')
+    expect(result['foo:Config#item'].signature).toBe('item?: A | B | string | null | undefined')
+    expect(result['foo:C#item'].signature).toBe('item: "a" | "b" | Promise<A | B>')
+    expect(result['foo:C#method'].signature).toBe('method(x: number | string): A | B | void')
+  })
+
   it('includes protected members and excludes private members', () => {
     const result = entries(catalog({
       foo: {

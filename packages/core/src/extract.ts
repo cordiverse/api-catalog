@@ -78,12 +78,15 @@ class Extractor {
   /** The ids of the non-internal enum members, such as `cordis:FiberState.ACTIVE`, which links may reference. */
   private enumMemberIds = new Map<ts.Node, string>()
   private formatFlags: ts.TypeFormatFlags
+  /** The node builder flags that correspond to {@link formatFlags}. */
+  private nodeBuilderFlags: ts.NodeBuilderFlags
   private packagesByDepth: WorkspacePackage[] = []
 
   constructor(private ts: TypeScript, private root: string, private program: ts.Program, private docs = false) {
     this.checker = program.getTypeChecker()
     this.printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
     this.formatFlags = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
+    this.nodeBuilderFlags = ts.NodeBuilderFlags.NoTruncation | ts.NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope
   }
 
   private findPackageForFile(fileName: string): WorkspacePackage | undefined {
@@ -893,14 +896,64 @@ class Extractor {
   }
 
   private formatVariableType(type: ts.Type, sourceFile: ts.SourceFile): string {
-    const node = this.checker.typeToTypeNode(
-      type,
-      undefined,
-      this.formatFlags | this.ts.TypeFormatFlags.MultilineObjectLiterals,
-    )
-    if (!node) return this.checker.typeToString(type, undefined, this.formatFlags)
-    return this.printer.printNode(this.ts.EmitHint.Unspecified, node, sourceFile)
+    return this.typeToString(type, sourceFile, this.ts.NodeBuilderFlags.MultilineObjectLiterals)
       .replace(/^( +)/gm, spaces => ' '.repeat(Math.ceil(spaces.length / 2)))
+  }
+
+  /**
+   * Print a type like `checker.typeToString()`, with the constituents of every union in the
+   * order of {@link sortUnions}.
+   */
+  private typeToString(type: ts.Type, sourceFile?: ts.SourceFile, flags = this.ts.NodeBuilderFlags.None) {
+    const { NodeBuilderFlags } = this.ts
+    const node = this.checker.typeToTypeNode(type, undefined, this.nodeBuilderFlags | NodeBuilderFlags.IgnoreErrors | flags)
+    if (!node) return this.checker.typeToString(type, undefined, this.formatFlags)
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.sortUnions(node), sourceFile!)
+  }
+
+  /**
+   * Print a signature like `checker.signatureToString()`, with the constituents of every union
+   * in the order of {@link sortUnions}.
+   */
+  private signatureToString(signature: ts.Signature) {
+    const { NodeBuilderFlags, SyntaxKind } = this.ts
+    const node = this.checker.signatureToSignatureDeclaration(
+      signature,
+      SyntaxKind.CallSignature,
+      undefined,
+      this.nodeBuilderFlags | NodeBuilderFlags.IgnoreErrors | NodeBuilderFlags.WriteTypeParametersInQualifiedName,
+    )
+    if (!node) return this.checker.signatureToString(signature, undefined, this.formatFlags)
+    // `checker.signatureToString()` prints on a single line and without the trailing semicolon.
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.sortUnions(node), undefined!)
+      .replace(/\n */g, ' ')
+      .replace(/;$/, '')
+  }
+
+  /**
+   * Sort the constituents of every union in a type node by their printed text, followed by
+   * `null` and `undefined`. The checker orders the constituents of a union by the creation
+   * order of their types, which depends on the order in which the program is checked, so an
+   * unrelated change of the program may reorder them.
+   */
+  private sortUnions<T extends ts.Node>(node: T): T {
+    const { ts } = this
+    const rank = (text: string) => text === 'null' ? 1 : text === 'undefined' ? 2 : 0
+    const result = ts.transform(node, [context => {
+      const visit = (node: ts.Node): ts.Node => {
+        node = ts.visitEachChild(node, visit, context)
+        if (!ts.isUnionTypeNode(node)) return node
+        const types = node.types
+          .map(type => ({ type, text: this.printer.printNode(ts.EmitHint.Unspecified, type, undefined!) }))
+          .sort((a, b) => rank(a.text) - rank(b.text) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+          .map(({ type }) => type)
+        return context.factory.updateUnionTypeNode(node, context.factory.createNodeArray(types))
+      }
+      return node => visit(node) as T
+    }])
+    const [transformed] = result.transformed
+    result.dispose()
+    return transformed
   }
 
   /** The public overloads, excluding the implementation, grouped by their distinct signatures. */
@@ -908,7 +961,7 @@ class Extractor {
     const overloads = decls.filter(decl => !decl.body)
     return this.groupOverloads((overloads.length ? overloads : decls).map((decl) => {
       const signature = this.checker.getSignatureFromDeclaration(decl as ts.SignatureDeclaration)
-      return { signature: format(signature ? this.checker.signatureToString(signature, undefined, this.formatFlags) : this.print(decl)), decl }
+      return { signature: format(signature ? this.signatureToString(signature) : this.print(decl)), decl }
     }))
   }
 
@@ -1713,7 +1766,7 @@ class Extractor {
       const callSigs = propType.getCallSignatures()
       methodOverloads = callSigs.length
         ? this.groupOverloads(callSigs.map(sig => ({
-            signature: prefix + name + optional + this.checker.signatureToString(sig, undefined, this.formatFlags),
+            signature: prefix + name + optional + this.signatureToString(sig),
             decl: sig.declaration,
           })))
         : this.getOverloads(propDecls, text => prefix + name + optional + text)
@@ -1723,7 +1776,7 @@ class Extractor {
       const setter = propDecls.find(decl => ts.isSetAccessorDeclaration(decl))
       const readonly = !!getter && !setter
       const prefix = publicDecls[0] ? this.getModifierPrefix(publicDecls[0], readonly) : ''
-      signature = `${prefix}${name}${optional}: ${this.checker.typeToString(propType, undefined, this.formatFlags)}`
+      signature = `${prefix}${name}${optional}: ${this.typeToString(propType)}`
     }
     const status = this.getStatus(publicDecls, inherited, methodOverloads)
     const primary = publicDecls[0] ?? expr
@@ -1789,7 +1842,7 @@ class Extractor {
         ? this.checker.getTypeOfSymbolAtLocation(symbol, decl)
         : this.checker.getTypeAtLocation(decl)
       const optional = sameKind.some(decl => (decl as ts.PropertyDeclaration).questionToken) ? '?' : ''
-      signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.ownSymbolType(type, decl) ?? this.checker.typeToString(type, undefined, this.formatFlags)}`
+      signature = `${this.getModifierPrefix(decl, readonly)}${name}${optional}: ${this.ownSymbolType(type, decl) ?? this.typeToString(type)}`
     }
     const status = this.getStatus(publicDecls, inherited, memberOverloads)
     const { stability } = status
