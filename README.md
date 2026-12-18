@@ -245,7 +245,9 @@ For example, `https://github.com/<owner>/<repo>/blob/<source_commit>/<file>#L<li
 
 Checks run on non-inherited entries:
 
-- `exposed-underscore`: an exported class or function, or a non-private method or property, whose name starts with an underscore must be made private/unexported, tagged with `@deprecated`, tagged directly with `@experimental`, or (for standalone declarations, interface members and `@internal` class members) tagged with `@internal`. On non-internal classes, underscore-prefixed members must use `private` rather than `@internal`.
+- `exposed-underscore`: the underscore prefix of a name must agree with the visibility of the declaration:
+  - an exported class or function, or a non-private method or property, whose name starts with an underscore must be made private/unexported, tagged with `@internal` or `@deprecated`, or tagged directly with `@experimental`;
+  - a class member tagged directly with `@internal`, rather than inheriting the tag from an internal class, must have a name that starts with an underscore. Symbol-keyed members are exempt.
 - `missing-jsdoc`: every public runtime API (exported classes, public class members and methods including `abstract` methods, exported functions, runtime constants, enums, members on `Context`, and events) must carry JSDoc prose, `@see` or `@deprecated` (on the first public overload for overloaded declarations). Exempt: `@internal` entries, exported types and plain interfaces, methods overriding a base class or implemented interface member, symbol-keyed protocol or lifecycle implementations, and constructors.
 - `invalid-tag-position`: modifier tags (`@experimental`, `@internal`, `@hidden`) must not carry trailing text; place summary prose before the tag.
 - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.

@@ -1037,7 +1037,7 @@ class Extractor {
       kind: ApiKind
       name: string
       required: boolean
-      privateRequired?: boolean
+      underscoreRequired?: boolean
       /** Whether the entry is a member with a symbol key, whose `@hidden` tag is not recorded. */
       symbolKeyed?: boolean
       /** The stability and deprecation of the container whose tags the entry inherits. */
@@ -1045,10 +1045,10 @@ class Extractor {
     },
   ): JsDocMeta | undefined {
     const { ts } = this
-    const { kind, name, required, privateRequired = false, symbolKeyed = false, container } = options
+    const { kind, name, required, underscoreRequired = false, symbolKeyed = false, container } = options
     const meta: JsDocMeta = {}
     if (required) meta.required = true
-    if (privateRequired) meta.privateRequired = true
+    if (underscoreRequired) meta.underscoreRequired = true
     // An overloaded callable is hidden when all of its overloads are tagged, as in the documentation.
     const callables = decls.filter(decl => ts.isFunctionLike(decl))
     const hidden = callables.length > 1
@@ -1888,17 +1888,20 @@ class Extractor {
       && !isOverride
       && !isProtocol
 
-    const privateRequired = isClassMember
+    const symbolKeyed = publicDecls.every(decl => this.hasSymbolKey(decl))
+    // A member tagged `@internal` directly, rather than through an internal class, must carry an underscore prefix.
+    const underscoreRequired = isClassMember
+      && stability === 'internal'
       && inherited.stability !== 'internal'
-      && name.startsWith('_')
+      && !symbolKeyed
       && (kind === 'method' || kind === 'property')
 
     const jsdoc = this.extractJsDocMeta(publicDecls, {
       kind,
       name,
       required: docRequired,
-      privateRequired,
-      symbolKeyed: publicDecls.every(decl => this.hasSymbolKey(decl)),
+      underscoreRequired,
+      symbolKeyed,
       container: inherited,
     })
     const mutableArrayParams = (kind === 'method' || kind === 'constructor' || kind === 'signature')

@@ -75,12 +75,11 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
     issues.push({ rule, id: entry.id, file: entry.file, line: entry.line, entry, message, key: `${entry.id}\0${rule}\0${detail}` })
   }
 
-  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && !entry.deprecated && entry.tag !== 'experimental') {
-    if (entry.jsdoc?.privateRequired) {
-      add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private or tag it with @experimental or @deprecated.`)
-    } else if (entry.stability !== 'internal') {
-      add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
-    }
+  if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && !entry.deprecated && entry.tag !== 'experimental' && entry.stability !== 'internal') {
+    add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
+  }
+  if (entry.jsdoc?.underscoreRequired && !entry.name.startsWith('_')) {
+    add('exposed-underscore', `${entry.kind} ${entry.id} is tagged with @internal but has a name that does not start with an underscore; prefix its name with an underscore.`, 'missing')
   }
 
   const jsdoc = entry.jsdoc
@@ -297,7 +296,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
 /**
  * Check a catalog against the API annotation and export rules:
  *
- * - `exposed-underscore`: underscore-prefixed classes, functions, methods and properties must be private/unexported, tagged with `@deprecated` or directly with `@experimental`, or (outside non-internal class members) tagged with `@internal`.
+ * - `exposed-underscore`: underscore-prefixed classes, functions, methods and properties must be private/unexported or tagged with `@internal`, `@deprecated` or directly with `@experimental`; class members tagged directly with `@internal` (except symbol-keyed members) must be underscore-prefixed.
  * - `missing-jsdoc`: public runtime APIs and `Context`/`Events` members must carry JSDoc documentation.
  * - `invalid-tag-position`: `@experimental`, `@internal` and `@hidden` modifier tags must not carry trailing text.
  * - `redundant-jsdoc-type`: `@param` and `@returns` tags must omit JSDoc `{type}` annotations.

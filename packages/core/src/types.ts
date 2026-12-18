@@ -130,8 +130,8 @@ export interface JsDocMeta {
   eventDispatch?: string
   /** Whether an event declaration has a trailing `next` parameter. */
   eventHasNext?: boolean
-  /** Whether the entry is an underscore-prefixed member on a non-internal class (requiring `private` rather than `@internal`). */
-  privateRequired?: boolean
+  /** Whether the entry is a class member tagged `@internal` directly rather than through an internal class, whose name must start with an underscore. */
+  underscoreRequired?: boolean
   /** The texts of the `@expandType` tags, as written and in source order. */
   expandTypes?: string[]
   /** The text of the first `@expand` tag, which is empty or a mode, if any. */

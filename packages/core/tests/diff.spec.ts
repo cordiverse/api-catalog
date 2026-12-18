@@ -162,7 +162,6 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:B#_internal', 'exposed-underscore'],
       ['foo:B#_param', 'exposed-underscore'],
       ['foo:I#_method', 'exposed-underscore'],
       ['foo:I#_property', 'exposed-underscore'],
@@ -171,13 +170,15 @@ describe('check', () => {
     ])
   })
 
-  it('requires private over @internal only for underscore-prefixed members of non-internal classes', () => {
+  it('requires an underscore prefix on @internal members of non-internal classes', () => {
     const head = catalog({
       foo: {
         'index.ts': `
           export interface I {
             /** @internal */
             _okInterface(): void
+            /** @internal */
+            okInterfacePlain(): void
           }
           /**
            * Internal class.
@@ -185,25 +186,36 @@ describe('check', () => {
            */
           export class InternalClass {
             _okInternalClass(): void {}
+            okInternalClassPlain(): void {}
           }
           /** Public class. */
           export class PublicClass {
+            constructor(
+              /** @internal */
+              public _okParam: number,
+              /** @internal */
+              public badParam: number,
+            ) {}
             private _okPrivate = 1
+            private okPrivatePlain = 1
             /** @internal */
-            okInternalMethod(): void {}
+            _okMethod(): void {}
             /** @internal */
-            static okInternalStatic = 1
+            static _okStatic = 1
             /** @internal */
-            _badMethod(): void {}
+            static [Symbol.for('ok')] = 1
             /** @internal */
-            static _badStatic = 1
+            badMethod(): void {}
+            /** @internal */
+            static badStatic = 1
           }
         `,
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule]).sort()).toEqual([
-      ['foo:PublicClass#_badMethod', 'exposed-underscore'],
-      ['foo:PublicClass._badStatic', 'exposed-underscore'],
+      ['foo:PublicClass#badMethod', 'exposed-underscore'],
+      ['foo:PublicClass#badParam', 'exposed-underscore'],
+      ['foo:PublicClass.badStatic', 'exposed-underscore'],
     ])
   })
 
