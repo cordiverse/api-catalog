@@ -1,0 +1,49 @@
+name: API Catalog
+description: Extract, compare and check the public API of a TypeScript workspace on pull requests
+
+inputs:
+  base:
+    description: Git ref to compare against. Defaults to origin/<base_ref> on pull requests.
+    required: false
+  root:
+    description: Workspace root directory.
+    required: false
+    default: '.'
+  out:
+    description: Output directory for generated report files.
+    required: false
+    default: api-catalog
+  repository:
+    description: Repository URL for source links. Defaults to the current GitHub repository.
+    required: false
+  number:
+    description: Pull request number. Defaults to the current pull request event.
+    required: false
+  artifact:
+    description: Artifact name to upload. Set to an empty string to skip uploading.
+    required: false
+    default: api-catalog
+  comment:
+    description: Create or update the pull request comment directly (for non-fork pull requests with pull-requests write permission).
+    required: false
+    default: 'false'
+  token:
+    description: GitHub token used when comment is true.
+    required: false
+    default: ${{ github.token }}
+  fail-on-issue:
+    description: Fail the step if any API check issues are found.
+    required: false
+    default: 'true'
+
+outputs:
+  has-changes:
+    description: Whether the pull request introduces API changes ('true' or 'false').
+  issues:
+    description: Number of API check issues found.
+  report-path:
+    description: Path to the generated Markdown report.
+
+runs:
+  using: node24
+  main: dist/index.cjs
