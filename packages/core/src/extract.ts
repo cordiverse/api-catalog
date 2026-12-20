@@ -1490,10 +1490,11 @@ class Extractor {
     pkg?: WorkspacePackage,
     decls?: Declaration[],
     docSource?: DocSource,
+    contributor: ts.Node = primary,
   ): ApiEntry | undefined {
     const id = `${entry.module}:${entry.path}`
     if (this.entries.has(id)) return
-    const ownerPkg = this.findPackageForFile(primary.getSourceFile().fileName)
+    const ownerPkg = this.findPackageForFile(contributor.getSourceFile().fileName)
     const declaringPackage = ownerPkg && ownerPkg.name !== entry.module && !entry.module.startsWith(`${ownerPkg.name}/`)
       ? ownerPkg.name
       : undefined
@@ -1810,9 +1811,10 @@ class Extractor {
     }
     const status = this.getStatus(publicDecls, inherited, methodOverloads)
     const primary = publicDecls[0] ?? expr
-    // The member is contributed by the interface declaration whose `extends` clause contains `expr`.
+    // The member is contributed by the interface declaration whose `extends` clause contains `expr`,
+    // which therefore determines the declaring package, while `primary` determines the location.
     const augmented = this.docs && this.isAugmentation(expr)
-    const entry = this.add({ module, path, name, kind, ...status, signature, inherited: true, ...(augmented ? { augmented } : {}) }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads))
+    const entry = this.add({ module, path, name, kind, ...status, signature, inherited: true, ...(augmented ? { augmented } : {}) }, primary, undefined, undefined, this.docSource(publicDecls, methodOverloads), expr)
     if (entry && this.docs) this.origins.set(entry.id, prop)
   }
 

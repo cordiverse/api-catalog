@@ -328,7 +328,10 @@ export interface ApiEntry {
   id: string
   /** The module specifier of the entry point, such as `cordis`. */
   module: string
-  /** The workspace package that declares this entry when it augments another package's module. */
+  /**
+   * The workspace package that declares this entry when it augments another package's module.
+   * An inherited member is declared by the package of the interface declaration whose `extends` clause contributes it.
+   */
   package?: string
   /** Whether the declaring workspace package is marked `"private": true`. */
   private?: boolean

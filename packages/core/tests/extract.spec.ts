@@ -146,6 +146,35 @@ describe('extract', () => {
     })
   })
 
+  it('attributes an inherited member to the package of the interface that inherits it', () => {
+    const result = entries(catalog({
+      core: {
+        'index.ts': `
+          export class Context {}
+          export class Emitter {
+            /** Register a listener. */
+            on(name: string): void {}
+          }
+        `,
+      },
+      http: {
+        'index.ts': `
+          import { Emitter } from 'core'
+
+          declare module 'core' {
+            interface Context extends Pick<Emitter, 'on'> {}
+          }
+
+          export interface Http extends Pick<Emitter, 'on'> {}
+          export class Http {}
+        `,
+      },
+    }))
+    expect(result['http:Http#on']).toMatchObject({ file: 'packages/core/src/index.ts', inherited: true })
+    expect(result['http:Http#on'].package).toBeUndefined()
+    expect(result['core:Context#on']).toMatchObject({ package: 'http', inherited: true })
+  })
+
   it('locates the lines of a declaration with the overloads and the implementation that follow it', () => {
     const result = entries(catalog({
       foo: {
