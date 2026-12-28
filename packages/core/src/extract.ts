@@ -62,6 +62,8 @@ class Extractor {
   private entryMeta = new Map<string, { decls: Declaration[]; pkg: WorkspacePackage }>()
   private declToEntry = new Map<ts.Declaration, DeclEntryInfo>()
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
+  private fileExportedDecls = new Map<ts.SourceFile, Set<ts.Declaration>>()
+  private recursiveTypeAliases = new Map<ts.Symbol, boolean>()
   private visited = new Set<ts.Declaration>()
   private docSources = new Map<string, DocSource>()
   /**
@@ -1960,6 +1962,113 @@ class Extractor {
     return undefined
   }
 
+  private getFileExportedDecls(sourceFile: ts.SourceFile): Set<ts.Declaration> {
+    let set = this.fileExportedDecls.get(sourceFile)
+    if (set) return set
+    set = new Set()
+    this.fileExportedDecls.set(sourceFile, set)
+    const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile)
+    if (!moduleSymbol) return set
+    for (const exported of this.checker.getExportsOfModule(moduleSymbol)) {
+      const target = this.resolveAlias(exported)
+      for (const decl of target.declarations ?? []) set.add(decl)
+    }
+    return set
+  }
+
+  private isExportedFromSourceFile(decl: ts.Declaration): boolean {
+    const { ts } = this
+    const sf = decl.getSourceFile()
+    let current: ts.Declaration = decl
+    while (ts.isModuleBlock(current.parent) && ts.isModuleDeclaration(current.parent.parent)) {
+      if (!(ts.getCombinedModifierFlags(current) & ts.ModifierFlags.Export)) return false
+      current = current.parent.parent
+      while (ts.isModuleDeclaration(current.parent)) {
+        current = current.parent
+      }
+    }
+    if (ts.isSourceFile(current.parent)) {
+      return this.getFileExportedDecls(sf).has(current)
+    }
+    return false
+  }
+
+  private isInternalDeclaration(decl: ts.Declaration): boolean {
+    const { ts } = this
+    if (this.declToEntry.get(decl)?.entry.stability === 'internal') return true
+    let current: ts.Node | undefined = decl
+    while (current && !ts.isSourceFile(current)) {
+      if (this.hasInternalTag(current)) return true
+      current = current.parent
+    }
+    return false
+  }
+
+  private getPrivateTypeAliasDecls(
+    symbol: ts.Symbol,
+    pkg: WorkspacePackage,
+    exported: Set<ts.Declaration>,
+  ): ts.TypeAliasDeclaration[] | undefined {
+    const { ts } = this
+    const symDecls = symbol.declarations
+    if (!symDecls?.length) return undefined
+    if (symDecls.some(d => exported.has(d))) return undefined
+    if (!symDecls.every(d => ts.isTypeAliasDeclaration(d) && this.isInPackage(d, pkg) && !this.isAmbientModuleMember(d))) {
+      return undefined
+    }
+    const aliasDecls = symDecls as ts.TypeAliasDeclaration[]
+    if (aliasDecls.some(d => this.isInternalDeclaration(d) || this.isExportedFromSourceFile(d))) {
+      return undefined
+    }
+    return aliasDecls
+  }
+
+  private isRecursiveTypeAlias(target: ts.Symbol, pkg: WorkspacePackage, exported: Set<ts.Declaration>): boolean {
+    const cached = this.recursiveTypeAliases.get(target)
+    if (cached !== undefined) return cached
+    const { ts } = this
+    const visited = new Set<ts.Symbol>()
+    const visit = (current: ts.Symbol): boolean => {
+      const aliasDecls = this.getPrivateTypeAliasDecls(current, pkg, exported)
+      if (!aliasDecls) return false
+      let found = false
+      const scan = (node: ts.Node | undefined) => {
+        if (!node || found) return
+        let ref: ts.Symbol | undefined
+        if (ts.isTypeReferenceNode(node)) {
+          ref = this.checker.getSymbolAtLocation(node.typeName)
+        } else if (ts.isExpressionWithTypeArguments(node)) {
+          ref = this.checker.getSymbolAtLocation(node.expression)
+        } else if (ts.isTypeQueryNode(node)) {
+          ref = this.checker.getSymbolAtLocation(node.exprName)
+        }
+        if (ref) {
+          const resolved = this.resolveAlias(ref)
+          if (resolved === target) {
+            found = true
+            return
+          }
+          if (!visited.has(resolved)) {
+            visited.add(resolved)
+            if (visit(resolved)) {
+              found = true
+              return
+            }
+          }
+        }
+        ts.forEachChild(node, scan)
+      }
+      for (const decl of aliasDecls) {
+        for (const tp of decl.typeParameters ?? []) scan(tp)
+        scan(decl.type)
+      }
+      return found
+    }
+    const result = visit(target)
+    this.recursiveTypeAliases.set(target, result)
+    return result
+  }
+
   private analyzeSignatureReferences(decls: Declaration[], pkg: WorkspacePackage): {
     forgottenExports: string[]
     undeclaredTypeDependencies: string[]
@@ -1974,6 +2083,7 @@ class Extractor {
       const checkDeps = Boolean(declaringPkg && !declaringPkg.private)
       const declaredDeps = checkDeps ? new Set(declaringPkg!.dependencies ?? []) : undefined
       const visitedTypes = new Set<ts.Type>()
+      const visitedAliases = new Set<ts.Symbol>()
 
       const checkForgotten = (symbol: ts.Symbol | undefined) => {
         if (!symbol || !exported) return
@@ -1993,6 +2103,16 @@ class Extractor {
         })
         if (!isTopOrNs) return
         if (!resolved.name || resolved.name.startsWith('__')) return
+        const aliasDecls = this.getPrivateTypeAliasDecls(resolved, pkg, exported)
+        if (aliasDecls && !this.isRecursiveTypeAlias(resolved, pkg, exported)) {
+          if (visitedAliases.has(resolved)) return
+          visitedAliases.add(resolved)
+          for (const aliasDecl of aliasDecls) {
+            for (const tp of aliasDecl.typeParameters ?? []) visitTypeNode(tp)
+            visitTypeNode(aliasDecl.type)
+          }
+          return
+        }
         missing.add(resolved.name)
       }
 

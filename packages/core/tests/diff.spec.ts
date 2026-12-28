@@ -1142,6 +1142,129 @@ describe('check', () => {
     ])
   })
 
+  it('exempts non-recursive file-private type aliases while recursively checking their referenced types', () => {
+    const head = catalog({
+      undeclared: {
+        'index.ts': `
+          export interface ExternalSecret { id: string }
+        `,
+      },
+      foo: {
+        'helper.ts': `
+          type HelperLocal = string | number
+          /** Public helper returning a file-private type alias. */
+          export function fromHelper(): HelperLocal { return 1 }
+        `,
+        'index.ts': `
+          import type { ExternalSecret } from 'undeclared'
+          export { fromHelper } from './helper.ts'
+          export interface PublicNode { next?: NodeRef }
+          type NodeRef = PublicNode | null
+          type Leaf = string | number
+          type Pair<T = Leaf> = readonly [T, Leaf]
+          export namespace Ns {
+            type LocalInNs = Pair<boolean>
+            /** Uses namespace-private type alias. */
+            export function useNsLocal(x: LocalInNs): void { void x }
+          }
+          namespace PrivateNs {
+            export type InPrivateNs = string | boolean
+          }
+          /** Uses non-recursive file-private type aliases only. */
+          export function ok(a: Pair, b: NodeRef, c: PrivateNs.InPrivateNs): Pair {
+            void [a, b, c]
+            return [1, 'a']
+          }
+
+          interface HiddenIface { x: number }
+          /** @internal */
+          export interface InternalIface { y: number }
+          type LeaksHidden = HiddenIface | null
+          type LeaksInternal = { inner: InternalIface }
+          type LeaksDep = ExternalSecret | null
+          /** Leaks private and internal types through file-private aliases. */
+          export function leakThroughAlias(a: LeaksHidden, b: LeaksInternal, c: LeaksDep): void {
+            void [a, b, c]
+          }
+        `,
+      },
+    }, {
+      manifests: {
+        undeclared: {},
+        foo: {},
+      },
+    })
+    const issues = check(head)
+      .filter(issue => issue.rule === 'forgotten-export' || issue.rule === 'undeclared-type-dependency')
+      .map(issue => [issue.id, issue.rule, issue.message])
+    expect(issues).toEqual([
+      ['foo:leakThroughAlias', 'forgotten-export', 'function foo:leakThroughAlias references unexported symbol "HiddenIface".'],
+      ['foo:leakThroughAlias', 'forgotten-export', 'function foo:leakThroughAlias references unexported symbol "InternalIface".'],
+      ['foo:leakThroughAlias', 'undeclared-type-dependency', 'function foo:leakThroughAlias references type from undeclared dependency "undeclared".'],
+    ])
+  })
+
+  it('reports @internal, submodule-exported, recursive and merged type aliases as forgotten-export', () => {
+    const head = catalog({
+      foo: {
+        'sub.ts': `
+          export type SubDirect = string | number
+          type SubNamed = boolean | number
+          export { type SubNamed }
+          export namespace SubNs {
+            export type InSubNs = string | boolean
+          }
+          export namespace Dotted.Inner {
+            export type InDotted = number | null
+          }
+        `,
+        'index.ts': `
+          import type { SubDirect, SubNamed, SubNs, Dotted } from './sub.ts'
+          /** @internal */
+          type InternalAlias = string | number
+          /** @internal */
+          namespace InternalNs {
+            export type InInternalNs = string | number
+          }
+          type SelfRec = { next?: SelfRec }
+          type WrapRec = SelfRec | null
+          type MutualA = { b?: MutualB }
+          type MutualB = { a?: MutualA }
+          type Merged = string | number
+          namespace Merged {
+            export const tag = 1
+          }
+          /** Uses submodule-exported type aliases not re-exported from package entry. */
+          export function useSub(a: SubDirect, b: SubNamed, c: SubNs.InSubNs, d: Dotted.Inner.InDotted): void {
+            void [a, b, c, d]
+          }
+          /** Uses internal type aliases. */
+          export function useInternal(a: InternalAlias, b: InternalNs.InInternalNs): void {
+            void [a, b]
+          }
+          /** Uses recursive and merged type aliases. */
+          export function useRecursive(a: SelfRec, b: WrapRec, c: MutualA, d: Merged): void {
+            void [a, b, c, d]
+          }
+        `,
+      },
+    })
+    const issues = check(head)
+      .filter(issue => issue.rule === 'forgotten-export')
+      .map(issue => [issue.id, issue.message])
+    expect(issues).toEqual([
+      ['foo:useInternal', 'function foo:useInternal references unexported symbol "InInternalNs".'],
+      ['foo:useInternal', 'function foo:useInternal references unexported symbol "InternalAlias".'],
+      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "Merged".'],
+      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "MutualA".'],
+      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "SelfRec".'],
+      ['foo:useSub', 'function foo:useSub references unexported symbol "InDotted".'],
+      ['foo:useSub', 'function foo:useSub references unexported symbol "InSubNs".'],
+      ['foo:useSub', 'function foo:useSub references unexported symbol "SubDirect".'],
+      ['foo:useSub', 'function foo:useSub references unexported symbol "SubNamed".'],
+    ])
+  })
+
   it('reports undeclared type dependencies for non-private packages', () => {
     const head = catalog({
       dep: {

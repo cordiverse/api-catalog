@@ -307,7 +307,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
  * - `invalid-rename-tag`: `@rename` tags must name a chain of identifiers joined by `.`, and the tags of an entry must not name different chains.
  * - `hidden-stable`: entries and enum members tagged `@hidden` must be experimental or deprecated; an overloaded callable is checked only when all of its overloads are tagged, and symbol-keyed members are exempt.
  * - `invalid-event-dispatch`: events (see {@link ApiEntry.event}) must carry a valid `@dispatch`; `cascade` dispatches exactly the events whose last parameter is `next`.
- * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`).
+ * - `forgotten-export`: same-package symbols referenced by public signatures must be exported (and not `@internal`), except non-recursive file-private type aliases (whose referenced types are still checked recursively).
  * - `undeclared-type-dependency`: external or workspace packages referenced by a non-private package's public signatures must be listed in its `dependencies`, `peerDependencies` or `optionalDependencies`.
  * - `cross-package-internal`: workspace packages must not access `private` members or `@internal` APIs declared in another workspace package.
  * - `mutable-array-param`: callables must use readonly array types rather than mutable `T[]` or `Array<T>` in top-level non-rest parameters unless mutated, assigned to a mutable array target, or passed to a mutable array parameter.
