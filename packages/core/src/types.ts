@@ -387,6 +387,13 @@ export interface ApiEntry {
   /** The normalized signature, excluding comments and implementations. */
   signature: string
   /**
+   * The source text of the declarations of a type alias, joined by blank lines, without their
+   * JSDoc comments and the `export` and `declare` modifiers, and with the indentation of the
+   * declarations removed (see {@link ApiDocExpand.code}). Extracted only with the `docs` option
+   * of {@link extract}; {@link diff} ignores it.
+   */
+  code?: string
+  /**
    * The public overloads, in declaration order, when the entry has more than one distinct
    * public signature (implementation signatures excluded). Extracted only with the `docs`
    * option of {@link extract}.
@@ -536,7 +543,7 @@ export const DOCS_SCHEMA_VERSION = 2
 export type DocsEntry = Pick<
   ApiEntry,
   | 'id' | 'module' | 'package' | 'path' | 'name' | 'kind' | 'file' | 'line' | 'endLine'
-  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'references' | 'typeDefaults' | 'overloads' | 'hiddenParams' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
+  | 'stability' | 'tag' | 'deprecated' | 'hidden' | 'event' | 'augmented' | 'origin' | 'signature' | 'code' | 'references' | 'typeDefaults' | 'overloads' | 'hiddenParams' | 'members' | 'inherited' | 'defaultOnly' | 'doc'
 >
 
 /**

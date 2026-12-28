@@ -242,6 +242,11 @@ class Extractor {
       const expands = items.map(({ id, mode }): ApiDocExpand => ({ id, mode, code: this.declarationCode(id) }))
       entry.doc = orderDoc({ ...entry.doc, expands })
     }
+    for (const entry of this.entries.values()) {
+      if (entry.kind !== 'type' || entry.stability === 'internal') continue
+      const code = this.declarationCode(entry.id)
+      if (code) entry.code = code
+    }
     for (const [id, mode] of typeExpands) {
       const entry = this.entries.get(id)!
       entry.doc = orderDoc({ ...entry.doc, expand: { id, mode, code: this.declarationCode(id) } })

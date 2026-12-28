@@ -815,6 +815,53 @@ describe('doc', () => {
     expect(result['foo:parse'].doc).toBeUndefined()
     expect(result['foo:parse'].overloads).toBeUndefined()
   })
+
+  it('extracts source declaration code for non-internal type aliases with docs: true', () => {
+    const source = `
+      /** A component. */
+      export type Component<
+        A = any,
+        B = A,
+      > =
+        | Component.Fn<A, B>
+        | Component.Obj<A, B>
+
+      export namespace Component {
+        export interface Fn<A, B> { (a: A): B }
+        export interface Obj<A, B> { apply(a: A): B }
+        export type Pair<
+          X = string,
+          Y = number,
+        > = [X, Y]
+      }
+
+      /** @internal */
+      export type InternalAlias = string
+    `
+    const withDocs = entries(catalog({ foo: { 'index.ts': source } }, { docs: true }))
+    expect(withDocs['foo:Component'].code).toBe([
+      'type Component<',
+      '  A = any,',
+      '  B = A,',
+      '> =',
+      '  | Component.Fn<A, B>',
+      '  | Component.Obj<A, B>',
+    ].join('\n'))
+    expect(withDocs['foo:Component.Pair'].code).toBe([
+      'type Pair<',
+      '  X = string,',
+      '  Y = number,',
+      '> = [X, Y]',
+    ].join('\n'))
+    expect(withDocs['foo:Component.Fn'].code).toBeUndefined()
+    expect(withDocs['foo:InternalAlias'].code).toBeUndefined()
+
+    const withoutDocs = entries(catalog({ foo: { 'index.ts': source } }))
+    expect(withoutDocs['foo:Component'].code).toBeUndefined()
+
+    const docs = createDocsCatalog(Object.values(withDocs), '0123456789abcdef')
+    expect(docs.entries['foo:Component'].code).toBe(withDocs['foo:Component'].code)
+  })
 })
 
 describe('createDocsCatalog', () => {
