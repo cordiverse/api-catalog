@@ -1,0 +1,22 @@
+name: API Catalog Comment
+description: Post or update the API catalog pull request comment from a workflow_run artifact
+
+inputs:
+  artifact:
+    description: Artifact name produced by the pull request workflow.
+    required: false
+    default: api-catalog
+  dir:
+    description: Local report directory. When set, skips downloading the artifact.
+    required: false
+  run-id:
+    description: Workflow run ID to download the artifact from. Defaults to the triggering workflow_run.
+    required: false
+  token:
+    description: GitHub token with actions read and pull-requests write permissions.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: node24
+  main: dist/index.cjs
