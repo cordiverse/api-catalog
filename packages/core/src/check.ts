@@ -38,7 +38,10 @@ export interface CheckIssue {
   line: number
   /** The entry that violates the rule, when the issue belongs to a catalog entry. */
   entry?: ApiEntry
-  /** A human-readable description of the violation. */
+  /**
+   * A human-readable description of the violation. Code identifiers, package names, rule names
+   * and JSDoc tags are wrapped in Markdown code spans.
+   */
   message: string
 }
 
@@ -68,6 +71,15 @@ interface RawIssue extends CheckIssue {
   key: string
 }
 
+function code(text: string) {
+  const fence = text.includes('`') ? '``' : '`'
+  return `${fence}${text}${fence}`
+}
+
+function codeTag(name: string) {
+  return code(`@${name}`)
+}
+
 function getEntryIssues(entry: ApiEntry): RawIssue[] {
   if (entry.inherited) return []
   const issues: RawIssue[] = []
@@ -76,114 +88,114 @@ function getEntryIssues(entry: ApiEntry): RawIssue[] {
   }
 
   if (UNDERSCORE_KINDS.has(entry.kind) && entry.name.startsWith('_') && !entry.deprecated && entry.tag !== 'experimental' && entry.stability !== 'internal') {
-    add('exposed-underscore', `${entry.kind} ${entry.id} has a name that starts with an underscore; make it private/unexported or tag it with @internal, @experimental or @deprecated.`)
+    add('exposed-underscore', `${entry.kind} ${code(entry.id)} has a name that starts with an underscore; make it private/unexported or tag it with ${codeTag('internal')}, ${codeTag('experimental')} or ${codeTag('deprecated')}.`)
   }
   if (entry.jsdoc?.underscoreRequired && !entry.name.startsWith('_')) {
-    add('exposed-underscore', `${entry.kind} ${entry.id} is tagged with @internal but has a name that does not start with an underscore; prefix its name with an underscore.`, 'missing')
+    add('exposed-underscore', `${entry.kind} ${code(entry.id)} is tagged with ${codeTag('internal')} but has a name that does not start with an underscore; prefix its name with an underscore.`, 'missing')
   }
 
   const jsdoc = entry.jsdoc
   if (jsdoc) {
     if (jsdoc.required && !jsdoc.documented) {
-      add('missing-jsdoc', `${entry.kind} ${entry.id} is missing required JSDoc documentation.`)
+      add('missing-jsdoc', `${entry.kind} ${code(entry.id)} is missing required JSDoc documentation.`)
     }
     for (const tag of jsdoc.invalidModifierTags ?? []) {
-      add('invalid-tag-position', `${entry.kind} ${entry.id} has text after modifier tag @${tag}; place summary prose before the tag.`, tag)
+      add('invalid-tag-position', `${entry.kind} ${code(entry.id)} has text after modifier tag ${codeTag(tag)}; place summary prose before the tag.`, tag)
     }
     for (const tag of jsdoc.typedTags ?? []) {
-      add('redundant-jsdoc-type', `${entry.kind} ${entry.id} includes a JSDoc type annotation in ${tag}; omit types in JSDoc tags.`, tag)
+      add('redundant-jsdoc-type', `${entry.kind} ${code(entry.id)} includes a JSDoc type annotation in ${code(tag)}; omit types in JSDoc tags.`, tag)
     }
     for (const item of jsdoc.invalidParamTags ?? []) {
       const msg = item.reason === 'non-callable'
-        ? `${entry.kind} ${entry.id} has @param "${item.name}" on a non-callable declaration.`
+        ? `${entry.kind} ${code(entry.id)} has ${codeTag('param')} ${code(item.name)} on a non-callable declaration.`
         : item.reason === 'param-property'
-          ? `${entry.kind} ${entry.id} repeats parameter property "${item.name}" in constructor @param; document it on the parameter property instead.`
+          ? `${entry.kind} ${code(entry.id)} repeats parameter property ${code(item.name)} in constructor ${codeTag('param')}; document it on the parameter property instead.`
           : item.reason === 'hidden-not-trailing'
-            ? `${entry.kind} ${entry.id} hides parameter "${item.name}", which a parameter that is not hidden follows; only trailing parameters can be hidden.`
-          : `${entry.kind} ${entry.id} documents unknown parameter "${item.name}" in @param.`
+            ? `${entry.kind} ${code(entry.id)} hides parameter ${code(item.name)}, which a parameter that is not hidden follows; only trailing parameters can be hidden.`
+          : `${entry.kind} ${code(entry.id)} documents unknown parameter ${code(item.name)} in ${codeTag('param')}.`
       add('invalid-param-tag', msg, `${item.reason}:${item.name}`)
     }
     for (const item of jsdoc.redundantStabilityTags ?? []) {
       const msg = item.reason === 'inherited'
-        ? `${entry.kind} ${entry.id} repeats @${item.tag} which is already inherited from its container.`
+        ? `${entry.kind} ${code(entry.id)} repeats ${codeTag(item.tag)} which is already inherited from its container.`
         : item.reason === 'duplicate'
-          ? `${entry.kind} ${entry.id} specifies @${item.tag} more than once.`
-          : `${entry.kind} ${entry.id} has @${item.tag} shadowed by a higher-precedence stability tag.`
+          ? `${entry.kind} ${code(entry.id)} specifies ${codeTag(item.tag)} more than once.`
+          : `${entry.kind} ${code(entry.id)} has ${codeTag(item.tag)} shadowed by a higher-precedence stability tag.`
       add('redundant-stability-tag', msg, `${item.reason}:${item.tag}`)
     }
     for (const item of jsdoc.invalidExpandTags ?? []) {
-      const tag = `${entry.kind} ${entry.id} has @${item.tag} "${item.name}"`
+      const tag = `${entry.kind} ${code(entry.id)} has ${codeTag(item.tag)} ${code(item.name)}`
       const msg = {
         'unresolved': `${tag}, which does not resolve to an entry.`,
         'not-type': `${tag}, which is not a type alias or interface.`,
         'invalid-mode': `${tag}, whose mode is not code, list or section.`,
         'not-interface': `${tag}, whose mode applies only to an interface.`,
         'no-parameter': `${tag}, whose mode list requires a parameter of that type.`,
-        'not-declaration': `${tag}, which applies only to a type alias or interface; use @expandType <reference> to expand a type in the documentation of an entry.`,
-        'not-expanded': `${tag}, which names a type without an @expand tag.`,
+        'not-declaration': `${tag}, which applies only to a type alias or interface; use ${codeTag('expandType')} <reference> to expand a type in the documentation of an entry.`,
+        'not-expanded': `${tag}, which names a type without an ${codeTag('expand')} tag.`,
       }[item.reason]
       add('invalid-expand-tag', msg, `${item.tag}:${item.reason}:${item.name}`)
     }
     for (const item of jsdoc.invalidInstanceTags ?? []) {
       const msg = item.reason === 'not-identifier'
-        ? `${entry.kind} ${entry.id} has @instance "${item.name}", which is not an identifier.`
+        ? `${entry.kind} ${code(entry.id)} has ${codeTag('instance')} ${code(item.name)}, which is not an identifier.`
         : item.reason === 'not-class'
-          ? `${entry.kind} ${entry.id} has @instance "${item.name}", which applies only to classes and interfaces.`
-          : `${entry.kind} ${entry.id} has @instance "${item.name}", which conflicts with another @instance tag.`
+          ? `${entry.kind} ${code(entry.id)} has ${codeTag('instance')} ${code(item.name)}, which applies only to classes and interfaces.`
+          : `${entry.kind} ${code(entry.id)} has ${codeTag('instance')} ${code(item.name)}, which conflicts with another ${codeTag('instance')} tag.`
       add('invalid-instance-tag', msg, `${item.reason}:${item.name}`)
     }
     for (const item of jsdoc.invalidRenameTags ?? []) {
       const msg = item.reason === 'not-path'
-        ? `${entry.kind} ${entry.id} has @rename "${item.name}", which is not a chain of identifiers joined by ".".`
-        : `${entry.kind} ${entry.id} has @rename "${item.name}", which conflicts with another @rename tag.`
+        ? `${entry.kind} ${code(entry.id)} has ${codeTag('rename')} ${code(item.name)}, which is not a chain of identifiers joined by ".".`
+        : `${entry.kind} ${code(entry.id)} has ${codeTag('rename')} ${code(item.name)}, which conflicts with another ${codeTag('rename')} tag.`
       add('invalid-rename-tag', msg, `${item.reason}:${item.name}`)
     }
     if (jsdoc.hidden && entry.stability === 'stable' && !entry.deprecated) {
-      add('hidden-stable', `${entry.kind} ${entry.id} is tagged @hidden but is neither experimental nor deprecated; tag it with @experimental, @deprecated or @internal, or remove @hidden.`)
+      add('hidden-stable', `${entry.kind} ${code(entry.id)} is tagged ${codeTag('hidden')} but is neither experimental nor deprecated; tag it with ${codeTag('experimental')}, ${codeTag('deprecated')} or ${codeTag('internal')}, or remove ${codeTag('hidden')}.`)
     }
     for (const member of jsdoc.hiddenStableMembers ?? []) {
-      add('hidden-stable', `enum member ${entry.id}.${member} is tagged @hidden but is neither experimental nor deprecated; tag it with @experimental, @deprecated or @internal, or remove @hidden.`, member)
+      add('hidden-stable', `enum member ${code(`${entry.id}.${member}`)} is tagged ${codeTag('hidden')} but is neither experimental nor deprecated; tag it with ${codeTag('experimental')}, ${codeTag('deprecated')} or ${codeTag('internal')}, or remove ${codeTag('hidden')}.`, member)
     }
     if (jsdoc.isEvent) {
       if (!jsdoc.eventDispatch) {
-        add('invalid-event-dispatch', `event ${entry.id} is missing an @dispatch tag (emit, emitAsync, bail, bailAsync or cascade).`)
+        add('invalid-event-dispatch', `event ${code(entry.id)} is missing an ${codeTag('dispatch')} tag (${['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'].map(code).join(', ')}).`)
       } else if (!DISPATCH_METHODS.has(jsdoc.eventDispatch)) {
-        add('invalid-event-dispatch', `event ${entry.id} has invalid @dispatch "${jsdoc.eventDispatch}"; expected emit, emitAsync, bail, bailAsync or cascade.`)
+        add('invalid-event-dispatch', `event ${code(entry.id)} has invalid ${codeTag('dispatch')} ${code(jsdoc.eventDispatch)}; expected ${['emit', 'emitAsync', 'bail', 'bailAsync', 'cascade'].map(code).join(', ')}.`)
       } else if (jsdoc.eventHasNext && jsdoc.eventDispatch !== 'cascade') {
-        add('invalid-event-dispatch', `event ${entry.id} has a trailing "next" parameter but is tagged @dispatch ${jsdoc.eventDispatch}; expected @dispatch cascade.`)
+        add('invalid-event-dispatch', `event ${code(entry.id)} has a trailing ${code('next')} parameter but is tagged ${codeTag('dispatch')} ${code(jsdoc.eventDispatch)}; expected ${codeTag('dispatch')} ${code('cascade')}.`)
       } else if (!jsdoc.eventHasNext && jsdoc.eventDispatch === 'cascade') {
-        add('invalid-event-dispatch', `event ${entry.id} is tagged @dispatch cascade but has no trailing "next" parameter.`)
+        add('invalid-event-dispatch', `event ${code(entry.id)} is tagged ${codeTag('dispatch')} ${code('cascade')} but has no trailing ${code('next')} parameter.`)
       }
     }
   }
 
   for (const name of entry.forgottenExports ?? []) {
-    add('forgotten-export', `${entry.kind} ${entry.id} references unexported symbol "${name}".`, name)
+    add('forgotten-export', `${entry.kind} ${code(entry.id)} references unexported symbol ${code(name)}.`, name)
   }
 
   for (const dep of entry.undeclaredTypeDependencies ?? []) {
-    add('undeclared-type-dependency', `${entry.kind} ${entry.id} references type from undeclared dependency "${dep}".`, dep)
+    add('undeclared-type-dependency', `${entry.kind} ${code(entry.id)} references type from undeclared dependency ${code(dep)}.`, dep)
   }
 
   for (const param of entry.mutableArrayParams ?? []) {
-    add('mutable-array-param', `${entry.kind} ${entry.id} has mutable array parameter "${param}"; use a readonly array type instead.`, param)
+    add('mutable-array-param', `${entry.kind} ${code(entry.id)} has mutable array parameter ${code(param)}; use a readonly array type instead.`, param)
   }
 
   if (entry.redundantPublic) {
-    add('redundant-public', `${entry.kind} ${entry.id} has a redundant "public" modifier.`)
+    add('redundant-public', `${entry.kind} ${code(entry.id)} has a redundant ${code('public')} modifier.`)
   }
 
   return issues
 }
 
 function getInternalAccessIssue(access: InternalAccess): RawIssue {
-  const kindLabel = access.kind === 'private' ? 'private member' : '@internal API'
+  const kindLabel = access.kind === 'private' ? 'private member' : `${codeTag('internal')} API`
   return {
     rule: 'cross-package-internal',
     id: access.target,
     file: access.file,
     line: access.line,
-    message: `cross-package access to ${kindLabel} ${access.target} from ${access.sourcePackage}.`,
+    message: `cross-package access to ${kindLabel} ${code(access.target)} from ${code(access.sourcePackage)}.`,
     key: `${access.file}\0cross-package-internal\0${access.target}`,
   }
 }
@@ -194,7 +206,7 @@ function getDeprecatedUsageIssue(usage: DeprecatedUsage): RawIssue {
     id: usage.target,
     file: usage.file,
     line: usage.line,
-    message: `usage of deprecated API ${usage.target} in ${usage.sourcePackage}.`,
+    message: `usage of deprecated API ${code(usage.target)} in ${code(usage.sourcePackage)}.`,
     key: `${usage.file}\0deprecated-usage\0${usage.target}`,
   }
 }
@@ -234,7 +246,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
         id: 'api-catalog',
         file: directive.file,
         line: directive.line,
-        message: `invalid api-catalog directive "${directive.raw ?? ''}"; expected allow(...) or expect(...).`,
+        message: `invalid api-catalog directive ${code(directive.raw ?? '')}; expected ${code('allow(...)')} or ${code('expect(...)')}.`,
         key: `${directive.file}\0invalid-directive\0${directive.raw ?? ''}`,
       })
       continue
@@ -248,7 +260,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
           id: 'api-catalog',
           file: directive.file,
           line: directive.line,
-          message: `unknown rule "${rule}" in api-catalog directive.`,
+          message: `unknown rule ${code(rule)} in api-catalog directive.`,
           key: `${directive.file}\0invalid-directive\0unknown:${rule}`,
         })
       } else {
@@ -280,7 +292,7 @@ function evaluateCatalog(catalog: Catalog): RawIssue[] {
           file: directive.file,
           line: directive.line,
           ...(entryAtTarget ? { entry: entryAtTarget } : {}),
-          message: `expected rule "${rule}" on line ${directive.targetLine} was not triggered.`,
+          message: `expected rule ${code(rule)} on line ${directive.targetLine} was not triggered.`,
           key: `${entryAtTarget ? entryAtTarget.id : `${directive.file}\0${directive.targetLine}`}\0unfulfilled-expect\0${rule}`,
         })
       }

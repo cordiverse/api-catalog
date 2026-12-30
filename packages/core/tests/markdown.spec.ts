@@ -442,6 +442,34 @@ describe('render', () => {
     expect(output).toContain('`missing-jsdoc`')
   })
 
+  it('renders package names and JSDoc tags of issue messages in code spans', () => {
+    const head = catalog({
+      foo: {
+        'index.ts': `
+          /** @internal */
+          export function internalFn(): void {}
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { internalFn } from '@acme/foo'
+          /** Calls an internal function. */
+          export function callInternal(): void { internalFn() }
+        `,
+      },
+    }, {
+      manifests: {
+        foo: { name: '@acme/foo' },
+        bar: { name: '@acme/bar', dependencies: { '@acme/foo': '*' } },
+      },
+    })
+    const issues = check(head)
+    expect(issues.map(issue => issue.rule)).toEqual(['cross-package-internal'])
+    expect(issues[0].message).toContain('`@internal` API `@acme/foo:internalFn` from `@acme/bar`')
+    const output = render({ added: [], removed: [], modified: [] }, { issues })
+    expect(output).toContain('`@internal` API `@acme/foo:internalFn` from `@acme/bar`')
+  })
+
   it('locates entries and issues relative to the repository root of a workspace in a subdirectory', () => {
     const head = catalog({
       foo: {

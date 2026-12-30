@@ -509,7 +509,7 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
-      ['foo:exposed', 'forgotten-export', 'function foo:exposed references unexported symbol "Hidden".'],
+      ['foo:exposed', 'forgotten-export', 'function `foo:exposed` references unexported symbol `Hidden`.'],
     ])
   })
 
@@ -711,17 +711,17 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'mutable-array-param').map(issue => [issue.id, issue.message]).sort()).toEqual([
-      ['foo:Callable#()', 'signature foo:Callable#() has mutable array parameter "values"; use a readonly array type instead.'],
-      ['foo:Callable#new()', 'signature foo:Callable#new() has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:Service#constructor', 'constructor foo:Service#constructor has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:Service#run', 'method foo:Service#run has mutable array parameter "list"; use a readonly array type instead.'],
-      ['foo:badArray', 'function foo:badArray has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:badGeneric', 'function foo:badGeneric has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:badInferred', 'function foo:badInferred has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:badShadowed', 'function foo:badShadowed has mutable array parameter "items"; use a readonly array type instead.'],
-      ['foo:badUnion', 'function foo:badUnion has mutable array parameter "a"; use a readonly array type instead.'],
-      ['foo:badUnion', 'function foo:badUnion has mutable array parameter "b"; use a readonly array type instead.'],
-      ['foo:internalReadOnly', 'function foo:internalReadOnly has mutable array parameter "items"; use a readonly array type instead.'],
+      ['foo:Callable#()', 'signature `foo:Callable#()` has mutable array parameter `values`; use a readonly array type instead.'],
+      ['foo:Callable#new()', 'signature `foo:Callable#new()` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:Service#constructor', 'constructor `foo:Service#constructor` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:Service#run', 'method `foo:Service#run` has mutable array parameter `list`; use a readonly array type instead.'],
+      ['foo:badArray', 'function `foo:badArray` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:badGeneric', 'function `foo:badGeneric` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:badInferred', 'function `foo:badInferred` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:badShadowed', 'function `foo:badShadowed` has mutable array parameter `items`; use a readonly array type instead.'],
+      ['foo:badUnion', 'function `foo:badUnion` has mutable array parameter `a`; use a readonly array type instead.'],
+      ['foo:badUnion', 'function `foo:badUnion` has mutable array parameter `b`; use a readonly array type instead.'],
+      ['foo:internalReadOnly', 'function `foo:internalReadOnly` has mutable array parameter `items`; use a readonly array type instead.'],
     ])
   })
 
@@ -1020,12 +1020,12 @@ describe('check', () => {
       },
     })
     expect(check(head).map(issue => [issue.id, issue.rule, issue.message])).toEqual([
-      ['foo:badExpect', 'unfulfilled-expect', 'expected rule "mutable-array-param" on line 21 was not triggered.'],
-      ['api-catalog', 'invalid-directive', 'unknown rule "unknown-rule" in api-catalog directive.'],
-      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "allow()"; expected allow(...) or expect(...).'],
-      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "deny(mutable-array-param)"; expected allow(...) or expect(...).'],
-      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive "allow(mutable-array-param) missing separator"; expected allow(...) or expect(...).'],
-      ['api-catalog', 'invalid-directive', 'unknown rule "invalid-directive" in api-catalog directive.'],
+      ['foo:badExpect', 'unfulfilled-expect', 'expected rule `mutable-array-param` on line 21 was not triggered.'],
+      ['api-catalog', 'invalid-directive', 'unknown rule `unknown-rule` in api-catalog directive.'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive `allow()`; expected `allow(...)` or `expect(...)`.'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive `deny(mutable-array-param)`; expected `allow(...)` or `expect(...)`.'],
+      ['api-catalog', 'invalid-directive', 'invalid api-catalog directive `allow(mutable-array-param) missing separator`; expected `allow(...)` or `expect(...)`.'],
+      ['api-catalog', 'invalid-directive', 'unknown rule `invalid-directive` in api-catalog directive.'],
       ['api-catalog', 'invalid-directive', 'api-catalog directive has no following code line.'],
     ])
   })
@@ -1137,8 +1137,8 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'forgotten-export').map(issue => [issue.id, issue.message])).toEqual([
-      ['foo:leak', 'function foo:leak references unexported symbol "Hidden".'],
-      ['foo:leak', 'function foo:leak references unexported symbol "InternalOpt".'],
+      ['foo:leak', 'function `foo:leak` references unexported symbol `Hidden`.'],
+      ['foo:leak', 'function `foo:leak` references unexported symbol `InternalOpt`.'],
     ])
   })
 
@@ -1198,9 +1198,9 @@ describe('check', () => {
       .filter(issue => issue.rule === 'forgotten-export' || issue.rule === 'undeclared-type-dependency')
       .map(issue => [issue.id, issue.rule, issue.message])
     expect(issues).toEqual([
-      ['foo:leakThroughAlias', 'forgotten-export', 'function foo:leakThroughAlias references unexported symbol "HiddenIface".'],
-      ['foo:leakThroughAlias', 'forgotten-export', 'function foo:leakThroughAlias references unexported symbol "InternalIface".'],
-      ['foo:leakThroughAlias', 'undeclared-type-dependency', 'function foo:leakThroughAlias references type from undeclared dependency "undeclared".'],
+      ['foo:leakThroughAlias', 'forgotten-export', 'function `foo:leakThroughAlias` references unexported symbol `HiddenIface`.'],
+      ['foo:leakThroughAlias', 'forgotten-export', 'function `foo:leakThroughAlias` references unexported symbol `InternalIface`.'],
+      ['foo:leakThroughAlias', 'undeclared-type-dependency', 'function `foo:leakThroughAlias` references type from undeclared dependency `undeclared`.'],
     ])
   })
 
@@ -1253,15 +1253,15 @@ describe('check', () => {
       .filter(issue => issue.rule === 'forgotten-export')
       .map(issue => [issue.id, issue.message])
     expect(issues).toEqual([
-      ['foo:useInternal', 'function foo:useInternal references unexported symbol "InInternalNs".'],
-      ['foo:useInternal', 'function foo:useInternal references unexported symbol "InternalAlias".'],
-      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "Merged".'],
-      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "MutualA".'],
-      ['foo:useRecursive', 'function foo:useRecursive references unexported symbol "SelfRec".'],
-      ['foo:useSub', 'function foo:useSub references unexported symbol "InDotted".'],
-      ['foo:useSub', 'function foo:useSub references unexported symbol "InSubNs".'],
-      ['foo:useSub', 'function foo:useSub references unexported symbol "SubDirect".'],
-      ['foo:useSub', 'function foo:useSub references unexported symbol "SubNamed".'],
+      ['foo:useInternal', 'function `foo:useInternal` references unexported symbol `InInternalNs`.'],
+      ['foo:useInternal', 'function `foo:useInternal` references unexported symbol `InternalAlias`.'],
+      ['foo:useRecursive', 'function `foo:useRecursive` references unexported symbol `Merged`.'],
+      ['foo:useRecursive', 'function `foo:useRecursive` references unexported symbol `MutualA`.'],
+      ['foo:useRecursive', 'function `foo:useRecursive` references unexported symbol `SelfRec`.'],
+      ['foo:useSub', 'function `foo:useSub` references unexported symbol `InDotted`.'],
+      ['foo:useSub', 'function `foo:useSub` references unexported symbol `InSubNs`.'],
+      ['foo:useSub', 'function `foo:useSub` references unexported symbol `SubDirect`.'],
+      ['foo:useSub', 'function `foo:useSub` references unexported symbol `SubNamed`.'],
     ])
   })
 
@@ -1335,10 +1335,10 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'undeclared-type-dependency').map(issue => [issue.id, issue.message]).sort()).toEqual([
-      ['app:bad', 'function app:bad references type from undeclared dependency "@types/typed-lib".'],
-      ['app:bad', 'function app:bad references type from undeclared dependency "ext-inline".'],
-      ['app:bad', 'function app:bad references type from undeclared dependency "ext-missing".'],
-      ['app:bad', 'function app:bad references type from undeclared dependency "undeclared".'],
+      ['app:bad', 'function `app:bad` references type from undeclared dependency `@types/typed-lib`.'],
+      ['app:bad', 'function `app:bad` references type from undeclared dependency `ext-inline`.'],
+      ['app:bad', 'function `app:bad` references type from undeclared dependency `ext-missing`.'],
+      ['app:bad', 'function `app:bad` references type from undeclared dependency `undeclared`.'],
     ])
   })
 
@@ -1409,13 +1409,13 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'invalid-param-tag').map(issue => [issue.id, issue.message])).toEqual([
-      ['foo:Svc', 'class foo:Svc has @param "bogus" on a non-callable declaration.'],
-      ['foo:Svc#constructor', 'constructor foo:Svc#constructor repeats parameter property "prot" in constructor @param; document it on the parameter property instead.'],
-      ['foo:Svc#constructor', 'constructor foo:Svc#constructor repeats parameter property "pub" in constructor @param; document it on the parameter property instead.'],
-      ['foo:badParam', 'function foo:badParam documents unknown parameter "missing.nested" in @param.'],
-      ['foo:badParam', 'function foo:badParam documents unknown parameter "renamed" in @param.'],
-      ['foo:badVar', 'variable foo:badVar has @param "ghost" on a non-callable declaration.'],
-      ['foo:hide', 'function foo:hide hides parameter "a", which a parameter that is not hidden follows; only trailing parameters can be hidden.'],
+      ['foo:Svc', 'class `foo:Svc` has `@param` `bogus` on a non-callable declaration.'],
+      ['foo:Svc#constructor', 'constructor `foo:Svc#constructor` repeats parameter property `prot` in constructor `@param`; document it on the parameter property instead.'],
+      ['foo:Svc#constructor', 'constructor `foo:Svc#constructor` repeats parameter property `pub` in constructor `@param`; document it on the parameter property instead.'],
+      ['foo:badParam', 'function `foo:badParam` documents unknown parameter `missing.nested` in `@param`.'],
+      ['foo:badParam', 'function `foo:badParam` documents unknown parameter `renamed` in `@param`.'],
+      ['foo:badVar', 'variable `foo:badVar` has `@param` `ghost` on a non-callable declaration.'],
+      ['foo:hide', 'function `foo:hide` hides parameter `a`, which a parameter that is not hidden follows; only trailing parameters can be hidden.'],
     ])
   })
 
@@ -1521,14 +1521,14 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'invalid-expand-tag').map(issue => issue.message)).toEqual([
-      'type foo:Alias has @expand "list", whose mode applies only to an interface.',
-      'method foo:Fiber#run has @expandType "Missing", which does not resolve to an entry.',
-      'method foo:Fiber#run has @expandType "value", which is not a type alias or interface.',
-      'method foo:Fiber#run has @expandType "Valid table", whose mode is not code, list or section.',
-      'method foo:Fiber#run has @expandType "Valid list", whose mode applies only to an interface.',
-      'method foo:Fiber#run has @expandType "Options list", whose mode list requires a parameter of that type.',
-      'method foo:Fiber#run has @preventExpand "Options", which names a type without an @expand tag.',
-      'method foo:Fiber#stop has @expand "Valid", which applies only to a type alias or interface; use @expandType <reference> to expand a type in the documentation of an entry.',
+      'type `foo:Alias` has `@expand` `list`, whose mode applies only to an interface.',
+      'method `foo:Fiber#run` has `@expandType` `Missing`, which does not resolve to an entry.',
+      'method `foo:Fiber#run` has `@expandType` `value`, which is not a type alias or interface.',
+      'method `foo:Fiber#run` has `@expandType` `Valid table`, whose mode is not code, list or section.',
+      'method `foo:Fiber#run` has `@expandType` `Valid list`, whose mode applies only to an interface.',
+      'method `foo:Fiber#run` has `@expandType` `Options list`, whose mode list requires a parameter of that type.',
+      'method `foo:Fiber#run` has `@preventExpand` `Options`, which names a type without an `@expand` tag.',
+      'method `foo:Fiber#stop` has `@expand` `Valid`, which applies only to a type alias or interface; use `@expandType` <reference> to expand a type in the documentation of an entry.',
     ])
   })
 
@@ -1556,9 +1556,9 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'invalid-instance-tag').map(issue => issue.message)).toEqual([
-      'class foo:Context has @instance "context", which conflicts with another @instance tag.',
-      'class foo:Fiber has @instance "my fiber", which is not an identifier.',
-      'function foo:run has @instance "fn", which applies only to classes and interfaces.',
+      'class `foo:Context` has `@instance` `context`, which conflicts with another `@instance` tag.',
+      'class `foo:Fiber` has `@instance` `my fiber`, which is not an identifier.',
+      'function `foo:run` has `@instance` `fn`, which applies only to classes and interfaces.',
     ])
   })
 
@@ -1580,8 +1580,8 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'invalid-rename-tag').map(issue => issue.message)).toEqual([
-      'property foo:Context#"std:timer" has @rename "std:timer", which is not a chain of identifiers joined by ".".',
-      'property foo:Context#"std:timer" has @rename "timer", which conflicts with another @rename tag.',
+      'property `foo:Context#"std:timer"` has `@rename` `std:timer`, which is not a chain of identifiers joined by ".".',
+      'property `foo:Context#"std:timer"` has `@rename` `timer`, which conflicts with another `@rename` tag.',
     ])
   })
 
@@ -1657,11 +1657,11 @@ describe('check', () => {
       },
     })
     expect(check(head).filter(issue => issue.rule === 'redundant-stability-tag').map(issue => [issue.id, issue.message]).sort()).toEqual([
-      ['foo:DepClass#bare', 'method foo:DepClass#bare repeats @deprecated which is already inherited from its container.'],
-      ['foo:ExpClass#repeated', 'method foo:ExpClass#repeated repeats @experimental which is already inherited from its container.'],
-      ['foo:ExpNs.helper', 'function foo:ExpNs.helper repeats @experimental which is already inherited from its container.'],
-      ['foo:multiTag', 'function foo:multiTag has @experimental shadowed by a higher-precedence stability tag.'],
-      ['foo:multiTag', 'function foo:multiTag specifies @experimental more than once.'],
+      ['foo:DepClass#bare', 'method `foo:DepClass#bare` repeats `@deprecated` which is already inherited from its container.'],
+      ['foo:ExpClass#repeated', 'method `foo:ExpClass#repeated` repeats `@experimental` which is already inherited from its container.'],
+      ['foo:ExpNs.helper', 'function `foo:ExpNs.helper` repeats `@experimental` which is already inherited from its container.'],
+      ['foo:multiTag', 'function `foo:multiTag` has `@experimental` shadowed by a higher-precedence stability tag.'],
+      ['foo:multiTag', 'function `foo:multiTag` specifies `@experimental` more than once.'],
     ])
   })
 })
