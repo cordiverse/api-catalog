@@ -98,6 +98,82 @@ describe('extract', () => {
     expect(result['foo:C#method'].signature).toBe('method(x: number | string): A | B | void')
   })
 
+  it('omits the trailing type arguments equal to the defaults of their type parameters', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface Options<K extends string = string> { key: K }
+          export type Box<T = any, U = T, O extends Options = Options> = { value: T; extra: U; options: O }
+          export interface Pair<A, B> { a: A; b: B }
+          export class A {
+            omitted!: Box
+            explicit!: Box<any, any, Options<string>>
+            dependent!: Box<string, string>
+            partial!: Box<string, number>
+            // An argument before one that differs from its default is kept.
+            inner!: Box<any, any, Options<'a'>>
+            nested!: Promise<Box<Box>[]>
+            pair!: Pair<any, unknown>
+            method(a: Box, b?: Box<string>): Box { return null! }
+          }
+          export const value = { box: null! as Box }
+        `,
+      },
+    }))
+    expect(result['foo:A#omitted'].signature).toBe('omitted: Box')
+    expect(result['foo:A#explicit'].signature).toBe('explicit: Box')
+    expect(result['foo:A#dependent'].signature).toBe('dependent: Box<string>')
+    expect(result['foo:A#partial'].signature).toBe('partial: Box<string, number>')
+    expect(result['foo:A#inner'].signature).toBe('inner: Box<any, any, Options<"a">>')
+    expect(result['foo:A#nested'].signature).toBe('nested: Promise<Box<Box>[]>')
+    expect(result['foo:A#pair'].signature).toBe('pair: Pair<any, unknown>')
+    expect(result['foo:A#method'].signature).toBe('method(a: Box, b?: Box<string> | undefined): Box')
+    expect(result['foo:value'].signature).toBe('const value: {\n  box: Box;\n}')
+  })
+
+  it('keeps type arguments that only share the name of the default', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export interface Config { foo: string }
+          export interface Box<T = Config> { value: T }
+        `,
+      },
+      bar: {
+        'index.ts': `
+          import { Box, Config as FooConfig } from 'foo'
+          export interface Config { bar: string }
+          export class A {
+            own!: Box<Config>
+            foo!: Box<FooConfig>
+          }
+        `,
+      },
+    }))
+    expect(result['bar:A#own'].signature).toBe('own: Box<Config>')
+    expect(result['bar:A#foo'].signature).toBe('foo: Box')
+  })
+
+  it('omits default type arguments of merged and self-referencing types', () => {
+    const result = entries(catalog({
+      foo: {
+        'index.ts': `
+          export function Inject<K>(key: K) {}
+          export type Inject<A = string, B = A> = { a: A; b: B }
+          export interface Tree<T = Tree<any>> { child: T }
+          export class A {
+            inject!: Inject
+            tree!: Tree
+            any!: Tree<any>
+          }
+        `,
+      },
+    }))
+    expect(result['foo:A#inject'].signature).toBe('inject: Inject')
+    expect(result['foo:A#tree'].signature).toBe('tree: Tree')
+    expect(result['foo:A#any'].signature).toBe('any: Tree<any>')
+  })
+
   it('includes protected members and excludes private members', () => {
     const result = entries(catalog({
       foo: {

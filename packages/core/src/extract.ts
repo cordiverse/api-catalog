@@ -64,6 +64,8 @@ class Extractor {
   private exportedDecls = new Map<WorkspacePackage, Set<ts.Declaration>>()
   private fileExportedDecls = new Map<ts.SourceFile, Set<ts.Declaration>>()
   private recursiveTypeAliases = new Map<ts.Symbol, boolean>()
+  /** The type parameters whose defaults are being normalized (see {@link defaultArgument}). */
+  private activeDefaults = new Set<ts.Type>()
   private visited = new Set<ts.Declaration>()
   private docSources = new Map<string, DocSource>()
   /**
@@ -205,9 +207,8 @@ class Extractor {
       if (entry.jsdoc?.rename) entry.doc = orderDoc({ ...entry.doc, rename: entry.jsdoc.rename })
       const hidden = (decls: readonly ts.Node[]) => decls.some(decl => this.hasTag(decl, 'hidden'))
       if (source.overloads ? source.overloads.every(overload => hidden(overload.decls)) : hidden(source.decls)) entry.hidden = true
-      const { references, typeDefaults } = this.resolveReferences(entry, source.decls[0])
+      const references = this.resolveReferences(entry, source.decls[0])
       if (Object.keys(references).length) entry.references = references
-      if (Object.keys(typeDefaults).length) entry.typeDefaults = typeDefaults
       const members = this.enumMembers.get(id)
       if (members) {
         entry.members = members.map(({ decl, member }) => {
@@ -471,9 +472,7 @@ class Extractor {
   }
 
   /**
-   * Resolves the names in the signature of an entry (see {@link ApiEntry.references}), and the
-   * defaults of the type parameters of the generic types that it names (see
-   * {@link ApiEntry.typeDefaults}). A name is
+   * Resolves the names in the signature of an entry (see {@link ApiEntry.references}). A name is
    * a chain of identifiers joined by `.`, outside string literals, which is not the right side of
    * another name, nor a member or parameter name: a name followed by `:` or `?:` that starts the
    * signature or follows `{`, `;`, `,`, `(`, `readonly` or `...`. A name resolves to:
@@ -515,7 +514,6 @@ class Extractor {
       const symbol = symbolOf(parts)
       return symbol && this.resolveEntryId(symbol)
     }
-    const typeDefaults: Record<string, (string | null)[]> = {}
     // The tokens after which a name followed by `:` is a member or parameter name.
     const prefixes = new Set([
       ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.SemicolonToken, ts.SyntaxKind.CommaToken,
@@ -534,12 +532,6 @@ class Extractor {
         index += 2
       }
       const next = tokens[index + 1]?.kind
-      const generic = parts.join('.')
-      if (next === ts.SyntaxKind.LessThanToken && !(generic in typeDefaults)) {
-        const symbol = symbolOf(parts)
-        const defaults = symbol && this.typeParameterDefaults(this.resolveAlias(this.checker.getExportSymbolOfSymbol(symbol)))
-        if (defaults) typeDefaults[generic] = defaults
-      }
       const labeled = next === ts.SyntaxKind.ColonToken || (next === ts.SyntaxKind.QuestionToken && tokens[index + 2]?.kind === ts.SyntaxKind.ColonToken)
       const previous = tokens[index - parts.length * 2 + 1]?.kind
       if (labeled && (previous === undefined || prefixes.has(previous))) continue
@@ -550,7 +542,7 @@ class Extractor {
         if (id) references[name] = id
       }
     }
-    return { references, typeDefaults }
+    return references
   }
 
   /**
@@ -574,19 +566,6 @@ class Extractor {
     const property = this.checker.getPropertiesOfType(this.checker.getDeclaredTypeOfSymbol(ownerSymbol)).find(item => item.escapedName === name)
     const id = property && this.resolveEntryId(property)
     return id && this.entries.get(id)?.stability !== 'internal' ? id : undefined
-  }
-
-  /**
-   * The defaults of the type parameters of a generic type, as written, with `null` for a
-   * parameter without one; `undefined` when no parameter has a default.
-   */
-  private typeParameterDefaults(symbol: ts.Symbol) {
-    const { ts } = this
-    for (const decl of symbol.declarations ?? []) {
-      if (!ts.isClassDeclaration(decl) && !ts.isInterfaceDeclaration(decl) && !ts.isTypeAliasDeclaration(decl)) continue
-      const defaults = decl.typeParameters?.map(param => param.default ? this.normalize(param.default.getText()) : null)
-      if (defaults?.some(value => value !== null)) return defaults
-    }
   }
 
   /** Whether a symbol is the class `EventEmitter` exported by the package `cordis`. */
@@ -908,19 +887,17 @@ class Extractor {
   }
 
   /**
-   * Print a type like `checker.typeToString()`, with the constituents of every union in the
-   * order of {@link sortUnions}.
+   * Print a type like `checker.typeToString()`, normalized by {@link normalizeTypeNode}.
    */
   private typeToString(type: ts.Type, sourceFile?: ts.SourceFile, flags = this.ts.NodeBuilderFlags.None) {
     const { NodeBuilderFlags } = this.ts
     const node = this.checker.typeToTypeNode(type, undefined, this.nodeBuilderFlags | NodeBuilderFlags.IgnoreErrors | flags)
     if (!node) return this.checker.typeToString(type, undefined, this.formatFlags)
-    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.sortUnions(node), sourceFile!)
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.normalizeTypeNode(node), sourceFile!)
   }
 
   /**
-   * Print a signature like `checker.signatureToString()`, with the constituents of every union
-   * in the order of {@link sortUnions}.
+   * Print a signature like `checker.signatureToString()`, normalized by {@link normalizeTypeNode}.
    */
   private signatureToString(signature: ts.Signature) {
     const { NodeBuilderFlags, SyntaxKind } = this.ts
@@ -932,26 +909,31 @@ class Extractor {
     )
     if (!node) return this.checker.signatureToString(signature, undefined, this.formatFlags)
     // `checker.signatureToString()` prints on a single line and without the trailing semicolon.
-    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.sortUnions(node), undefined!)
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, this.normalizeTypeNode(node), undefined!)
       .replace(/\n */g, ' ')
       .replace(/;$/, '')
   }
 
   /**
-   * Sort the constituents of every union in a type node by their printed text, followed by
-   * `null` and `undefined`. The checker orders the constituents of a union by the creation
-   * order of their types, which depends on the order in which the program is checked, so an
-   * unrelated change of the program may reorder them.
+   * Normalize a type node printed by the checker, so that equal types have the same text:
+   * - The constituents of every union are sorted by their printed text, followed by `null` and
+   *   `undefined`. The checker orders them by the creation order of their types, which depends
+   *   on the order in which the program is checked, so an unrelated change of the program may
+   *   reorder them.
+   * - The trailing type arguments equal to the defaults of their type parameters are omitted
+   *   (see {@link omitDefaultArguments}). The checker prints all type arguments of a type,
+   *   including those that the source omits.
    */
-  private sortUnions<T extends ts.Node>(node: T): T {
+  private normalizeTypeNode<T extends ts.Node>(node: T): T {
     const { ts } = this
     const rank = (text: string) => text === 'null' ? 1 : text === 'undefined' ? 2 : 0
     const result = ts.transform(node, [context => {
       const visit = (node: ts.Node): ts.Node => {
         node = ts.visitEachChild(node, visit, context)
+        if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) return this.omitDefaultArguments(node, context)
         if (!ts.isUnionTypeNode(node)) return node
         const types = node.types
-          .map(type => ({ type, text: this.printer.printNode(ts.EmitHint.Unspecified, type, undefined!) }))
+          .map(type => ({ type, text: this.printTypeNode(type) }))
           .sort((a, b) => rank(a.text) - rank(b.text) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
           .map(({ type }) => type)
         return context.factory.updateUnionTypeNode(node, context.factory.createNodeArray(types))
@@ -961,6 +943,92 @@ class Extractor {
     const [transformed] = result.transformed
     result.dispose()
     return transformed
+  }
+
+  private printTypeNode(node: ts.Node) {
+    return this.printer.printNode(this.ts.EmitHint.Unspecified, node, undefined!)
+  }
+
+  /**
+   * Omit the trailing type arguments of a reference that are equal to the defaults of their type
+   * parameters, such as `Component<any, any>` to `Component` for `type Component<T = any, U = T>`.
+   * The type arguments are already normalized.
+   */
+  private omitDefaultArguments(node: ts.TypeReferenceNode | ts.ImportTypeNode, context: ts.TransformationContext) {
+    const { ts } = this
+    const args = [...node.typeArguments ?? []]
+    const decl = args.length ? this.referencedSymbol(node)?.declarations?.find(decl => {
+      // A function or a variable may share the symbol of a type.
+      return (ts.isClassLike(decl) || ts.isInterfaceDeclaration(decl) || ts.isTypeAliasDeclaration(decl)) && decl.typeParameters
+    }) as ts.ClassLikeDeclaration | ts.InterfaceDeclaration | ts.TypeAliasDeclaration | undefined : undefined
+    const params = decl?.typeParameters?.map(param => this.checker.getTypeAtLocation(param))
+    if (!params || params.length < args.length) return node
+    while (args.length) {
+      const value = this.defaultArgument(params, args.slice(0, -1), context)
+      if (!value || !this.isSameTypeNode(value, args.at(-1)!)) break
+      args.pop()
+    }
+    if (args.length === node.typeArguments!.length) return node
+    const list = args.length ? context.factory.createNodeArray(args) : undefined
+    return ts.isTypeReferenceNode(node)
+      ? context.factory.updateTypeReferenceNode(node, node.typeName, list)
+      : context.factory.updateImportTypeNode(node, node.argument, node.attributes, node.qualifier, list, node.isTypeOf)
+  }
+
+  /**
+   * The normalized default of the type parameter that follows the type arguments `args`, which
+   * replace the preceding type parameters in it, such as `string` for `U` of `<T, U = T>` after
+   * the argument `string`.
+   */
+  private defaultArgument(params: ts.Type[], args: ts.TypeNode[], context: ts.TransformationContext) {
+    const { ts } = this
+    const param = params[args.length]
+    // A default may refer to its own generic type, such as `interface Tree<T = Tree<any>>`.
+    if (this.activeDefaults.has(param)) return
+    const type = this.checker.getDefaultFromTypeParameter(param)
+    const node = type && this.checker.typeToTypeNode(type, undefined, this.nodeBuilderFlags | ts.NodeBuilderFlags.IgnoreErrors)
+    if (!node) return
+    const substitute = (node: ts.Node): ts.Node => {
+      const symbol = ts.isTypeReferenceNode(node) ? this.referencedSymbol(node) : undefined
+      const index = symbol ? params.findIndex(param => param.symbol === symbol) : -1
+      return args[index] ?? ts.visitEachChild(node, substitute, context)
+    }
+    this.activeDefaults.add(param)
+    try {
+      return this.normalizeTypeNode(substitute(node))
+    } finally {
+      this.activeDefaults.delete(param)
+    }
+  }
+
+  /**
+   * Whether two normalized type nodes have the same text and refer to the same symbols. Types of
+   * the same name that are declared in different modules have the same text.
+   */
+  private isSameTypeNode(a: ts.Node, b: ts.Node) {
+    if (this.printTypeNode(a) !== this.printTypeNode(b)) return false
+    const symbolsOf = (root: ts.Node) => {
+      const symbols: (ts.Symbol | undefined)[] = []
+      const visit = (node: ts.Node) => {
+        if (this.ts.isTypeReferenceNode(node) || this.ts.isImportTypeNode(node) || this.ts.isTypeQueryNode(node)) symbols.push(this.referencedSymbol(node))
+        this.ts.forEachChild(node, visit)
+      }
+      visit(root)
+      return symbols
+    }
+    const symbols = symbolsOf(b)
+    return symbolsOf(a).every((symbol, index) => symbol === symbols[index])
+  }
+
+  /** The symbol that a type node printed by the checker refers to. */
+  private referencedSymbol(node: ts.TypeReferenceNode | ts.ImportTypeNode | ts.TypeQueryNode) {
+    const { ts } = this
+    const name = ts.isTypeReferenceNode(node) ? node.typeName : ts.isTypeQueryNode(node) ? node.exprName : node.qualifier
+    if (!name || ts.isImportTypeNode(name)) return
+    // The checker records the symbols of the identifiers that it creates in an internal field,
+    // as `checker.getSymbolAtLocation()` does not resolve nodes outside a source file.
+    const { symbol } = (ts.isQualifiedName(name) ? name.right : name) as { symbol?: ts.Symbol }
+    return symbol && this.resolveAlias(symbol)
   }
 
   /** The public overloads, excluding the implementation, grouped by their distinct signatures. */

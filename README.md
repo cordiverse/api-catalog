@@ -151,7 +151,7 @@ The `deprecated` field is `true` when the entry or one of its containers is tagg
 
 ### Signature
 
-The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API. A namespace merged into a declaration adds the line `namespace` to its signature; reports omit this line when the signature has other lines, and the addition or removal of the namespace alone is not a change, as its members are compared as entries of their own.
+The signature of an entry consists of its type parameters, parameters, return type, type and modifiers (`protected`, `abstract`, `readonly`, `?`). Inferred types are part of the signature. In the types that the TypeScript checker prints, trailing type arguments equal to the defaults of their type parameters are omitted, such as `Box` for `Box<any>` with `interface Box<T = any>`, so that a change of a default is reported on the generic type rather than on each signature that uses it. Implementations, comments and locations are not. The implementation signature of an overloaded function or method is not part of the API. A namespace merged into a declaration adds the line `namespace` to its signature; reports omit this line when the signature has other lines, and the addition or removal of the namespace alone is not a change, as its members are compared as entries of their own.
 
 ### Documentation
 
